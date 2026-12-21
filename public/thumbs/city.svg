@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#161A47"/>
+      <stop offset="0.5" stop-color="#4B2A86"/>
+      <stop offset="1" stop-color="#D8578E"/>
+    </linearGradient>
+    <linearGradient id="road" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#2A1B4E"/><stop offset="1" stop-color="#0B0F19"/></linearGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#sky)"/>
+  <circle cx="500" cy="92" r="56" fill="#FFB3CF" opacity=".35"/>
+  <circle cx="500" cy="92" r="32" fill="#FFE3EC" opacity=".9"/>
+  <g fill="#110D2B" opacity=".92">
+    <path d="M0 250h70V118h44v132h36V158h58v92h42V96h48v154h50V140h60v110h44V174h46v76h50v110H0Z"/>
+  </g>
+  <g fill="#FFD98A" opacity=".75">
+    <rect x="82" y="140" width="8" height="10"/><rect x="102" y="166" width="8" height="10"/>
+    <rect x="182" y="180" width="8" height="10"/><rect x="202" y="204" width="8" height="10"/>
+    <rect x="286" y="122" width="9" height="12"/><rect x="310" y="158" width="9" height="12"/>
+    <rect x="408" y="166" width="8" height="10"/><rect x="430" y="196" width="8" height="10"/>
+    <rect x="520" y="196" width="8" height="10"/><rect x="546" y="220" width="8" height="10"/>
+  </g>
+  <rect y="252" width="640" height="108" fill="url(#road)"/>
+  <path d="M300 360 322 252h18l26 108" fill="#F6C975" opacity=".35"/>
+  <path d="M120 300h84M410 312h110" stroke="#FF8FB8" stroke-width="4" stroke-linecap="round" opacity=".55"/>
+  <circle cx="320" cy="180" r="38" fill="#FFFFFF" fill-opacity=".14" stroke="#FFFFFF" stroke-opacity=".45"/>
+  <path d="m313 166 24 14-24 14z" fill="#FFFFFF"/>
+  <text x="32" y="330" font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="800" fill="#FFFFFF" letter-spacing="2">CITY LIGHTS</text>
+  <text x="34" y="351" font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="600" fill="#FFFFFF" fill-opacity=".7" letter-spacing="3">A REEL BY @URBANFRAMES</text>
+</svg>

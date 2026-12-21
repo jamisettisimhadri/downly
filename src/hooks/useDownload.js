@@ -1,0 +1,62 @@
+import { useState } from 'react';
+import { downloadVideo } from '../services/api';
+import { useToast } from '../context/ToastContext';
+
+export function useDownload({ addEntry, updateEntry }) {
+  const toast = useToast();
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [progress, setProgress] = useState(0);
+
+  const startDownload = async (video, format, option) => {
+    if (!video || !option || isDownloading) return false;
+
+    const entry = {
+      id: `dl-${Date.now()}`,
+      title: video.title,
+      sourceUrl: video.sourceUrl,
+      platform: video.platform,
+      platformLabel: video.platformLabel,
+      type: video.type,
+      thumbnail: video.thumbnail,
+      date: Date.now(),
+      status: 'downloading',
+      format: format.toUpperCase(),
+      quality: option.label,
+      size: '—',
+    };
+
+    setIsDownloading(true);
+    setProgress(0);
+    addEntry(entry);
+
+    try {
+      const result = await downloadVideo(
+        {
+          url: video.sourceUrl,
+          videoId: video.id,
+          title: video.title,
+          format,
+          quality: option.label,
+          size: option.size,
+        },
+        setProgress,
+      );
+      updateEntry(entry.id, { status: 'completed', size: result.size });
+      toast.success(
+        'Download complete',
+        `${format.toUpperCase()} · ${option.label} saved to your history.`,
+        result.fallbackUrl ? { label: 'Save again', href: result.fallbackUrl } : undefined,
+      );
+      return true;
+    } catch (error) {
+      updateEntry(entry.id, { status: 'failed' });
+      toast.error('Download failed', error.message || 'Please try again with another option.');
+      return false;
+    } finally {
+      setIsDownloading(false);
+      setProgress(0);
+    }
+  };
+
+  return { isDownloading, progress, startDownload };
+}

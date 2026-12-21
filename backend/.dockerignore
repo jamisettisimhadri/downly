@@ -1,0 +1,6 @@
+__pycache__
+services/__pycache__
+downloads/*
+!downloads/.gitkeep
+.env
+*.log

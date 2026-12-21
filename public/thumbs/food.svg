@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#3B1E2E"/><stop offset=".6" stop-color="#9E3B3F"/><stop offset="1" stop-color="#E89445"/></linearGradient>
+    <radialGradient id="plate"><stop stop-color="#FFF4DF"/><stop offset="1" stop-color="#E8C8A6"/></radialGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#bg)"/>
+  <g opacity=".18" stroke="#FFE7C9" stroke-width="1"><circle cx="330" cy="180" r="120"/><circle cx="330" cy="180" r="160"/><circle cx="330" cy="180" r="200"/></g>
+  <ellipse cx="320" cy="208" rx="152" ry="112" fill="#1A0E17" opacity=".5"/>
+  <circle cx="320" cy="186" r="118" fill="url(#plate)"/>
+  <circle cx="320" cy="186" r="90" fill="#C9603C"/>
+  <g fill="#F2B35C"><circle cx="282" cy="160" r="18"/><circle cx="340" cy="150" r="16"/><circle cx="364" cy="198" r="20"/><circle cx="292" cy="212" r="22"/></g>
+  <g fill="#5FBF80"><rect x="246" y="184" width="42" height="10" rx="5" transform="rotate(-28 246 184)"/><rect x="330" y="224" width="46" height="10" rx="5" transform="rotate(18 330 224)"/><rect x="322" y="128" width="36" height="9" rx="4" transform="rotate(-12 322 128)"/></g>
+  <g stroke="#FFE6C4" stroke-width="5" stroke-linecap="round" opacity=".9"><path d="M464 38v72M438 62c8 14 36 14 52 0"/></g>
+  <circle cx="320" cy="180" r="38" fill="#FFFFFF" fill-opacity=".18" stroke="#FFFFFF" stroke-opacity=".5"/>
+  <path d="m313 166 24 14-24 14z" fill="#FFFFFF"/>
+  <text x="32" y="326" font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="800" fill="#FFFFFF" letter-spacing="1">STREET FOOD MAGIC</text>
+  <text x="34" y="349" font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="600" fill="#FFFFFF" fill-opacity=".75" letter-spacing="3">60 SECONDS · TOKYO BITES</text>
+</svg>

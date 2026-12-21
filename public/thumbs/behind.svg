@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#3A174F"/><stop offset=".5" stop-color="#B63C77"/><stop offset="1" stop-color="#F08A5D"/></linearGradient>
+    <radialGradient id="spot"><stop stop-color="#FFD8B1" stop-opacity=".7"/><stop offset="1" stop-color="#FFD8B1" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#bg)"/>
+  <circle cx="470" cy="110" r="150" fill="url(#spot)"/>
+  <g fill="#1E0E2E" opacity=".8"><rect x="0" y="286" width="640" height="74"/><path d="M88 286V190h22v96M540 286V160h20v126"/></g>
+  <g transform="translate(224 116)">
+    <rect x="0" y="28" width="160" height="94" rx="14" fill="#130B22" stroke="#F7C6A6" stroke-opacity=".5" stroke-width="3"/>
+    <rect x="28" y="8" width="62" height="24" rx="6" fill="#130B22" stroke="#F7C6A6" stroke-opacity=".5" stroke-width="3"/>
+    <circle cx="82" cy="76" r="32" fill="#40204F" stroke="#FFD7B8" stroke-opacity=".7" stroke-width="4"/>
+    <circle cx="82" cy="76" r="18" fill="#F6A06F" opacity=".8"/>
+    <circle cx="140" cy="46" r="6" fill="#FFE2C4"/>
+  </g>
+  <g stroke="#FFE1C8" stroke-opacity=".3" stroke-width="2"><path d="M30 40h100M510 290h90"/></g>
+  <circle cx="320" cy="180" r="38" fill="#FFFFFF" fill-opacity=".12" stroke="#FFFFFF" stroke-opacity=".4"/>
+  <path d="m313 166 24 14-24 14z" fill="#FFFFFF"/>
+  <text x="32" y="326" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="800" fill="#FFFFFF" letter-spacing="2">BEHIND THE SCENES</text>
+  <text x="34" y="349" font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="600" fill="#FFFFFF" fill-opacity=".7" letter-spacing="3">THE MAKING OF A SHOOT</text>
+</svg>

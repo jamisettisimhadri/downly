@@ -1,0 +1,10 @@
+node_modules
+dist
+.env
+.env.local
+.DS_Store
+*.log
+backend/__pycache__/
+backend/services/__pycache__/
+backend/downloads/*
+!backend/downloads/.gitkeep

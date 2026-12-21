@@ -1,0 +1,12 @@
+node_modules
+dist
+.git
+.env
+.env.local
+*.log
+backend/__pycache__
+backend/services/__pycache__
+backend/downloads/*
+!backend/downloads/.gitkeep
+cookies/*
+!cookies/.gitkeep
