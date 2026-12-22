@@ -11,6 +11,8 @@ cookies/*
 
 # OS / editor / logs
 .DS_Store
+.idea/
+.vscode/
 *.log
 npm-debug.log*
 

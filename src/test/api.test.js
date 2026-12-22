@@ -134,4 +134,68 @@ describe('api service contract', () => {
 
     await expect(getVideoInfo(YOUTUBE_URL)).rejects.toThrow('YouTube blocked this request.');
   });
+
+  it('normalizes Instagram carousel mediaItems and YouTube Shorts metadata', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        platform: 'instagram',
+        type: 'Instagram Carousel',
+        title: 'Slides',
+        formats: ['jpg', 'mp4', 'mp3'],
+        isCarousel: true,
+        mediaItems: [
+          { index: 0, kind: 'image', formats: ['jpg'], thumbnail: 'https://example.com/a.jpg' },
+          { index: 1, kind: 'video', formats: ['mp4', 'mp3'], qualities: [{ label: 'Original', size: '—' }] },
+        ],
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        platform: 'youtube',
+        type: 'YouTube Shorts',
+        title: 'Short clip',
+        formats: ['mp4', 'mp3'],
+        duration: '0:42',
+        qualities: [{ label: '720p', size: '—' }],
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const carousel = await getVideoInfo('https://www.instagram.com/p/CAR123/');
+    expect(carousel.isCarousel).toBe(true);
+    expect(carousel.mediaItems).toHaveLength(2);
+    expect(carousel.mediaItems[0].formats).toEqual(['jpg']);
+    expect(carousel.mediaItems[1].formats).toEqual(['mp4', 'mp3']);
+
+    const short = await getVideoInfo('https://www.youtube.com/shorts/abc123');
+    expect(short.type).toBe('YouTube Shorts');
+    expect(short.duration).toBe('0:42');
+    expect(short.qualities[0].label).toBe('720p');
+  });
+
+  it('sends format jpg and mediaIndex for carousel image downloads', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
+      downloadId: 'tok-789',
+      fileName: 'slides_2.jpg',
+      sizeBytes: 2048,
+      downloadUrl: '/api/downloads/tok-789',
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    delete window.showSaveFilePicker;
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    await downloadVideo(
+      {
+        url: 'https://www.instagram.com/p/CAR123/',
+        title: 'Slides',
+        format: 'jpg',
+        quality: 'Original',
+        mediaIndex: 1,
+      },
+      vi.fn(),
+    );
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
+      format: 'jpg',
+      mediaIndex: 1,
+    });
+    expect(fetchMock.mock.calls[0][1].body).not.toContain('videoId');
+  });
 });

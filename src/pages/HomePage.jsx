@@ -178,7 +178,7 @@ export default function HomePage() {
             <div>
               <h3>We couldn’t read that link</h3>
               <p>{error}</p>
-              <span>Tip: use a public Instagram or YouTube video URL and try again.</span>
+              <span>Tip: use a public Instagram post, Reel or carousel, or a public YouTube video or Short.</span>
             </div>
             <button type="button" className="button button--ghost button--sm" onClick={() => inputRef.current?.focus()}>
               Edit link
@@ -198,7 +198,12 @@ export default function HomePage() {
               selectedOption={selectedOption}
               onFormatChange={changeFormat}
               onOptionChange={setSelectedOption}
-              onDownload={(option) => startDownload(video, format, option)}
+              onDownload={(option, target) => startDownload(
+                video,
+                target?.format || format,
+                option,
+                target?.mediaIndex ?? null,
+              )}
               onReset={handleReset}
               isDownloading={isDownloading}
               progress={progress}

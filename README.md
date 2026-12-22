@@ -4,7 +4,8 @@ Downly is a React + Vite frontend backed by a FastAPI service. Paste a public In
 
 ## 1. Overview
 
-- Supports YouTube videos and Shorts, and Instagram Reels, videos and posts that contain video.
+- Supports YouTube videos and Shorts, and Instagram Reels, videos, single-image posts and carousels (multiple images/videos).
+- Image-only posts expose JPG downloads only; every carousel item is shown and downloaded separately with its own valid format.
 - Real extraction with `yt-dlp` (YouTube) and `Instaloader` (Instagram); real conversion with FFmpeg.
 - Short-lived, single-file download tokens; no full-file Blob in the browser.
 - Per-IP rate limiting, automatic download cleanup, structured request logging and health/metrics endpoints.
@@ -71,8 +72,11 @@ There are two separate environment files with one clear source of truth per mode
 | `LOG_LEVEL` | `INFO` | Python log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `FFMPEG_PATH` | empty | Optional explicit FFmpeg binary path (fallback: `PATH`) |
 | `INSTAGRAM_USERNAME` / `INSTAGRAM_PASSWORD` | empty | Optional Instagram credentials |
-| `YOUTUBE_COOKIES_FILE` | empty | Optional Netscape cookie file inside the container, e.g. `/app/cookies/youtube.txt` |
+| `INSTAGRAM_REQUEST_TIMEOUT` | `20` | Per-request timeout (seconds) for Instagram network calls |
+| `YOUTUBE_SOCKET_TIMEOUT` | `12` | Socket timeout (seconds) for `yt-dlp` YouTube requests |
+| `YOUTUBE_COOKIES_FILE` | empty | Optional Netscape cookie file inside the container, e.g. `/app/cookies/youtube.txt` (auto-detects `./cookies/youtube.txt`) |
 | `YOUTUBE_COOKIES_FROM_BROWSER` | empty | Optional browser profile for `yt-dlp` cookies |
+| `YOUTUBE_PROXY` | empty | Optional proxy URL for YouTube requests when the server IP is challenged |
 | `BACKEND_CPU_LIMIT` / `BACKEND_MEMORY_LIMIT` | `1.0` / `1G` | Backend container resource limits |
 | `FRONTEND_CPU_LIMIT` / `FRONTEND_MEMORY_LIMIT` | `0.50` / `256M` | Frontend container resource limits |
 | `CADDY_CPU_LIMIT` / `CADDY_MEMORY_LIMIT` | `0.50` / `256M` | Caddy container resource limits |
@@ -194,7 +198,9 @@ Response:
 }
 ```
 
-`format` accepts `mp4` or `mp3`; `quality` accepts a resolution such as `720p` or an audio bitrate such as `192 kbps` (normalized with FFmpeg `-b:a 192k`). Image-only Instagram posts return `formats: []` and `POST /api/downloads` rejects them with a safe error.
+`format` accepts `jpg`, `mp4` or `mp3`; `quality` accepts a resolution such as `720p`, `Original`, or an audio bitrate such as `192 kbps` (normalized with FFmpeg `-b:a 192k`). `mediaIndex` (0–19) selects a specific Instagram carousel item; if omitted, the first matching item for the requested format is used.
+
+Instagram `/api/videos/info` responses include `formats` (`['jpg']` for image-only, `['mp4','mp3']` for video, `['jpg','mp4','mp3']` for mixed carousels), `isCarousel` and `mediaItems` with per-item `index`, `kind` (`image` or `video`), `formats`, `qualities`, `audioBitrates`, `thumbnail`, `duration` and `views`. Invalid format/item combinations are rejected with a safe `502` message; image-only posts never expose MP4/MP3 options.
 
 ## 9. Rate limiting
 
@@ -220,7 +226,7 @@ MP3 conversion and 1080p YouTube merges need FFmpeg. Set `FFMPEG_PATH` for a cus
 
 ## 12. Running tests
 
-Backend (62 tests, offline — external services are mocked):
+Backend (99 tests, offline — external services are mocked):
 
 ```bash
 cd C:\360prt\downly\backend
@@ -228,31 +234,54 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-Frontend (16 tests, Vitest + React Testing Library):
+Frontend (40 tests, Vitest + React Testing Library):
 
 ```bash
 cd C:\360prt\downly
 npm test
 ```
 
-Production build and Python syntax check:
+Production build, Python syntax check and Compose config validation:
 
 ```bash
 cd C:\360prt\downly
 npm run build
 python -m compileall -q backend
+docker compose config --quiet
 ```
 
-Tests cover URL validation, rate limiting, cleanup (expiration, cap, invalid paths, locked files, duplicate workers), image-only/video/carousel Instagram posts, YouTube bitrate parsing, FFmpeg discovery and bitrate arguments, short-lived token safety, stale lookup cancellation, preview clearing, image-only UI, and download error/loading states.
+Tests cover URL validation, rate limiting, cleanup (expiration, cap, invalid paths, locked files, duplicate workers), Instagram Reel/image/carousel extraction and JPG/MP4/MP3 downloads, YouTube Shorts detection and regular video downloads, mocked extraction failures (403, 429, sign-in/bot, timeout, private/unavailable), unsupported media and formats, concurrent extraction, stale preview prevention, temporary file cleanup on failures, short-lived token safety, FFmpeg discovery and bitrate arguments, and image-only/carousel UI states.
 
 ## 13. Production deployment guidance
 
 - Use HTTPS (`Caddyfile.https`) and restrict `ALLOWED_HOSTS` to your domain.
 - Set `METRICS_TOKEN` and do not expose `/api/metrics` publicly without it.
 - Set `TRUST_PROXY_HEADERS=true` only behind your own reverse proxy; never from untrusted networks.
-- Place real YouTube cookies in `./cookies` (git-ignored) and set `YOUTUBE_COOKIES_FILE=/app/cookies/<file>` only if bot checks persist.
+- Place real YouTube cookies in `./cookies` (git-ignored) and set `YOUTUBE_COOKIES_FILE=/app/cookies/<file>` only if bot checks persist. Cookie/proxy configuration is optional and **does not guarantee** successful extraction from cloud-hosted IP addresses.
 - Monitor `/api/health` and container healthchecks; collect Docker stdout/stderr logs centrally.
 - For horizontal scaling, move the rate limiter, token store and cleanup scheduler to shared infrastructure and run one cleanup job.
+
+### 13.1 Render Docker deployment
+
+The existing Dockerfiles work on Render without adding `render.yaml` or changing the build context:
+
+1. **Backend Web Service** (Docker):
+   - Build context: `./backend`, Dockerfile: `backend/Dockerfile` (installs `ffmpeg`, runs one Uvicorn worker, exposes `8000`, healthcheck `GET /api/health`).
+   - Name the service `backend` (same Render owner and region as the frontend) so Render's private network resolves `http://backend:8000`, which is the upstream already configured in `nginx.conf`. If you choose another name, update `proxy_pass` in `nginx.conf` or use the split-host setup below.
+   - Internal port: `8000`. Health check path: `/api/health`.
+   - Set `ALLOWED_HOSTS=<your-render-hostname>` (or `*`), `TRUST_PROXY_HEADERS=true`, `CORS_ORIGINS=https://<your-domain>`, `RATE_LIMIT_*`, `DOWNLOAD_*`, `LOG_LEVEL`, `INSTAGRAM_REQUEST_TIMEOUT=20`, `YOUTUBE_SOCKET_TIMEOUT=12`.
+   - Optional: attach a persistent disk to `/app/downloads` so temporary files survive restarts (cleanup still enforces `DOWNLOAD_TTL_HOURS` / `DOWNLOAD_MAX_MB`). Without a disk, the container filesystem is ephemeral; rendered files are still served for `DOWNLOAD_TOKEN_TTL_SECONDS`.
+   - Optional authorized cookies: Render does not provide a persistent local `./cookies` mount by default. Put a Netscape-format cookie file on a persistent disk / secret and set `YOUTUBE_COOKIES_FILE=/app/cookies/youtube.txt`. Never commit cookies or proxy credentials to Git; cookies do not guarantee success from Render's cloud IPs.
+
+2. **Frontend Web Service** (Docker):
+   - Build context: `.` (repository root), Dockerfile: `Dockerfile`.
+   - Build args: `VITE_USE_MOCK=false`, `VITE_API_BASE_URL=/api` (same-origin single origin via nginx + Render private network).
+   - Internal port: `80`.
+   - Note: root `.dockerignore` excludes `.env`, `node_modules`, `dist`, generated media and `cookies/*`, so the build context stays small and secrets are never baked into the image.
+
+3. **Alternative split-host setup**: build the frontend with `VITE_API_BASE_URL=https://<backend-onrender>.onrender.com/api` and set `ALLOWED_HOSTS=<backend-onrender>.onrender.com` and `CORS_ORIGINS=https://<frontend-domain>` on the backend.
+
+Because rate limiting, download tokens and the cleanup scheduler are in-process, keep **one backend instance/worker** (`backend/Dockerfile` already sets `--workers 1`).
 
 ## 14. Structured logging and monitoring
 
@@ -270,15 +299,16 @@ Python standard logging is configured in `backend/logging_utils.py` with `LOG_LE
 
 ## 16. Known limitations
 
-- Public, non-bot-protected content works best. YouTube may challenge server IP addresses; optional cookies can help.
-- Instagram private or login-only posts require valid credentials in env vars (never commit them).
-- Image-only Instagram posts and carousels without video have no MP4/MP3 download options.
+- **YouTube bot checks / HTTP 403 / 429 / sign-in verification:** the backend tries batched player clients (`web_embedded`, `mweb`, `tv`, `android`, `ios`, `web_safari`, then `web`, `web_creator`, `android_vr`, `tv_simply`, `web_music`, then default) with `yt-dlp>=2026.1.0` and configurable socket timeouts (`YOUTUBE_SOCKET_TIMEOUT`). If your server IP is still challenged, place a Netscape-format cookies file at `cookies/youtube.txt` (auto-detected locally and in Docker), set `YOUTUBE_COOKIES_FILE`, or set `YOUTUBE_PROXY` to route YouTube requests through an unblocked proxy. Never commit real cookies or proxy credentials, and do not expect cookies to guarantee success from cloud-hosted IPs (Render, etc.). Private, removed, unavailable, age-restricted and DRM-protected videos are reported accurately instead of producing fake downloads.
+- **YouTube resolution / MP3 availability:** only formats actually advertised by `yt-dlp` are shown; some Shorts/videos expose no separate audio stream or fewer than four resolutions, and FFmpeg is required for MP3 and merged 1080p MP4.
+- **Instagram platform restrictions:** private, deleted, restricted or login-only posts require valid authorized credentials (`INSTAGRAM_USERNAME` / `INSTAGRAM_PASSWORD`) or are reported with a safe error. Instagram rate limits (HTTP 429) and request timeouts (`INSTAGRAM_REQUEST_TIMEOUT`) are classified accurately. Story/ephemeral media and posts with more than 20 carousel items are not enumerated (`MAX_MEDIA_ITEMS = 20`).
+- **Image-only Instagram posts** expose JPG downloads only; carousels combine image/video items using each item's own `formats` list, and invalid format/item combinations are rejected.
 - Rate limiting, tokens and cleanup are in-process and therefore single-instance only.
 - Playback progress is shown while the API prepares the file; byte-level progress depends on the browser's native download or File System Access API support.
 
 ## 17. Generated media in Git history
 
-Four accidentally generated files (two `.mp4` and two `.txt` metadata files under a malformed `backend/C：…` path) were present in the initial commit `5c18e44`. They are removed from the current tree/index in the pending changes, and `.gitignore` / `.dockerignore` now exclude generated media, partial files, caches and logs.
+Four accidentally generated files (two `.mp4` and two `.txt` metadata files under a malformed `backend/C：…` path) were present in the initial commit `5c18e44`. They were removed and committed in `799bc35 Updated project`, and `.gitignore` / `.dockerignore` now exclude generated media, partial files, caches and logs. Shared history was not rewritten.
 
 Because `main` is shared with `origin/main`, history was **not** rewritten. To purge the files from past commits (which changes commit hashes), coordinate with collaborators first:
 
@@ -322,7 +352,8 @@ downly/
 │   ├── tests/
 │   │   ├── test_api.py
 │   │   ├── test_services.py
-│   │   └── test_hardening.py
+│   │   ├── test_hardening.py
+│   │   └── test_media_features.py
 │   └── services/
 │       ├── common.py           # URL validation, naming, FFmpeg discovery
 │       ├── cleanup.py          # Retention + storage cap

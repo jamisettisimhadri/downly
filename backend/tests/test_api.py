@@ -16,7 +16,7 @@ def test_health_is_public_and_reports_version(client):
     body = response.json()
     assert body['status'] == 'ok'
     assert body['service'] == 'Downly API'
-    assert body['version'] == '1.2.0'
+    assert body['version'] == '1.3.0'
     assert 'ffmpegAvailable' in body
     assert 'activeTokens' in body['downloads']
     assert 'storage' in body
@@ -64,20 +64,28 @@ def test_info_endpoint_returns_normalized_source_url(client, monkeypatch):
     assert response.json()['sourceUrl'] == 'https://youtu.be/abc'
 
 
-def test_info_returns_empty_formats_for_image_only_instagram_post(client, monkeypatch):
+def test_info_returns_image_only_formats_for_instagram_photo(client, monkeypatch):
     monkeypatch.setattr(
         instagram_service,
         'get_info',
-        lambda _url: {'platform': 'instagram', 'title': 'Photo', 'formats': [], 'qualities': [], 'audioBitrates': []},
+        lambda _url: {
+            'platform': 'instagram',
+            'title': 'Photo',
+            'formats': ['jpg'],
+            'qualities': [],
+            'audioBitrates': [],
+            'mediaItems': [{'index': 0, 'kind': 'image', 'formats': ['jpg']}],
+        },
     )
 
     response = client.get('/api/videos/info', params={'url': VALID_INSTAGRAM_URL})
 
     assert response.status_code == 200
     body = response.json()
-    assert body['formats'] == []
+    assert body['formats'] == ['jpg']
     assert body['qualities'] == []
     assert body['audioBitrates'] == []
+    assert body['mediaItems'][0]['formats'] == ['jpg']
 
 
 def test_download_returns_short_lived_token_then_streams_file(client, monkeypatch):
@@ -137,19 +145,19 @@ def test_direct_download_fallback_works(client, monkeypatch):
     assert response.headers['content-type'].startswith('audio/mpeg')
 
 
-def test_download_rejects_image_only_instagram_post(client, monkeypatch):
+def test_download_rejects_invalid_format_for_image_only_instagram_post(client, monkeypatch):
     monkeypatch.setattr(
         instagram_service,
         'download',
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            ServiceError('This Instagram post does not contain a video.')
+            ServiceError('Media item 1 is an image and cannot be downloaded as MP4.')
         ),
     )
 
     response = client.post('/api/downloads', json={'url': VALID_INSTAGRAM_URL, 'format': 'mp4'})
 
     assert response.status_code == 502
-    assert 'does not contain a video' in response.json()['detail']
+    assert 'cannot be downloaded as MP4' in response.json()['detail']
 
 
 def test_download_does_not_expose_internal_service_details(client, monkeypatch):

@@ -1,7 +1,7 @@
 import os
 import re
 import shutil
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from errors import ServiceError
 
@@ -25,6 +25,8 @@ MAX_URL_LENGTH = 2048
 ANY_SCHEME_RE = re.compile(r'^[a-zA-Z][a-zA-Z0-9+.-]*://')
 URL_SCHEME_RE = re.compile(r'^https?://', re.I)
 UNSUPPORTED_CHARS_RE = re.compile(r'[\x00-\x1f\x7f\\]')
+MEDIA_ID_RE = re.compile(r'^[A-Za-z0-9_-]{3,128}$')
+MAX_MEDIA_ITEMS = 20
 
 
 def ensure_download_dir():
@@ -78,7 +80,30 @@ def _parse_video_url(url):
     if not platform:
         raise ValueError('Only Instagram and YouTube links are supported.')
 
+    _validate_media_path(platform, parsed, host)
     return value, parsed, host, platform
+
+
+def _validate_media_path(platform, parsed, host):
+    """Reject supported hosts that do not point at a media identifier."""
+    path = parsed.path.rstrip('/')
+    if platform == 'youtube':
+        candidate = ''
+        if path == '/watch':
+            values = parse_qs(parsed.query).get('v') or []
+            candidate = values[0] if values else ''
+        else:
+            match = re.match(r'^/(?:shorts|embed|live)/([^/]+)$', path)
+            if match:
+                candidate = match.group(1)
+            elif host in ('youtu.be', 'www.youtu.be'):
+                candidate = path.lstrip('/')
+        if not MEDIA_ID_RE.fullmatch(candidate):
+            raise ValueError('We could not find a video in that link.')
+    else:
+        match = re.match(r'^/(?:reel|reels|p|tv)/([^/]+)$', path)
+        if not match or not MEDIA_ID_RE.fullmatch(match.group(1)):
+            raise ValueError('We could not find a post in that link.')
 
 
 def normalize_url(url):

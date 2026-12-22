@@ -7,12 +7,19 @@ export function useDownload({ addEntry, updateEntry }) {
   const [isDownloading, setIsDownloading] = useState(false);
   const [progress, setProgress] = useState(0);
 
-  const startDownload = async (video, format, option) => {
+  const startDownload = async (video, format, option, mediaIndex = null) => {
     if (!video || !option || isDownloading) return false;
+
+    const item = mediaIndex !== null && Array.isArray(video.mediaItems)
+      ? video.mediaItems[mediaIndex]
+      : null;
+    const title = item && video.mediaItems.length > 1
+      ? `${video.title} (${mediaIndex + 1}/${video.mediaItems.length})`
+      : video.title;
 
     const entry = {
       id: `dl-${Date.now()}`,
-      title: video.title,
+      title,
       sourceUrl: video.sourceUrl,
       platform: video.platform,
       platformLabel: video.platformLabel,
@@ -38,6 +45,7 @@ export function useDownload({ addEntry, updateEntry }) {
           format,
           quality: option.label,
           size: option.size,
+          ...(mediaIndex !== null ? { mediaIndex } : {}),
         },
         setProgress,
       );

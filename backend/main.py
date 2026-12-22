@@ -21,11 +21,11 @@ from logging_utils import configure_logging, request_id_var
 from monitoring import MetricsMiddleware, metrics
 from rate_limit import limit_download, limit_info, limiter
 from services import cleanup, instagram_service, youtube_service
-from services.common import detect_platform, ffmpeg_binary, normalize_url
+from services.common import MAX_MEDIA_ITEMS, detect_platform, ffmpeg_binary, normalize_url
 
 configure_logging()
 logger = logging.getLogger('downly')
-API_VERSION = '1.2.0'
+API_VERSION = '1.3.0'
 
 
 @asynccontextmanager
@@ -110,10 +110,11 @@ async def request_context_middleware(request: Request, call_next):
 
 class DownloadRequest(BaseModel):
     url: str = Field(..., max_length=2048)
-    format: Literal['mp4', 'mp3'] = 'mp4'
+    format: Literal['mp4', 'mp3', 'jpg'] = 'mp4'
     quality: str | None = Field(default=None, max_length=40)
     title: str | None = Field(default=None, max_length=120)
     videoId: str | None = Field(default=None, max_length=120)
+    mediaIndex: int | None = Field(default=None, ge=0, le=MAX_MEDIA_ITEMS - 1)
 
 
 @app.exception_handler(RequestValidationError)
@@ -153,20 +154,16 @@ def _public_error(error: Exception, action: str) -> HTTPException:
     )
 
 
-def _prepare_download(url, file_format, quality, title):
+def _prepare_download(url, file_format, quality, title, media_index=None):
     file_format = (file_format or 'mp4').lower()
-    if file_format not in ('mp4', 'mp3'):
-        raise HTTPException(status_code=400, detail='Supported formats are mp4 and mp3.')
+    if file_format not in ('mp4', 'mp3', 'jpg'):
+        raise HTTPException(status_code=400, detail='Supported formats are jpg, mp4 and mp3.')
 
     try:
         url = normalize_url(url)
         service, platform = _service_for(url)
-        path = service.download(
-            url,
-            file_format=file_format,
-            quality=quality,
-            title=title,
-        )
+        extra = {'media_index': media_index} if media_index is not None else {}
+        path = service.download(url, file_format, quality, title, **extra)
     except Exception as error:
         raise _public_error(error, 'download') from error
 
@@ -178,13 +175,25 @@ def _prepare_download(url, file_format, quality, title):
         )
 
     try:
+        size = os.path.getsize(path)
+        media_type = {
+            'mp4': 'video/mp4',
+            'mp3': 'audio/mpeg',
+            'jpg': 'image/jpeg',
+        }[file_format]
+        token_entry = download_tokens.create(path, os.path.basename(path), media_type, size)
+    except ServiceError as error:
+        cleanup._delete(os.path.dirname(path))
+        raise _public_error(error, 'download token') from error
+    except Exception:
+        cleanup._delete(os.path.dirname(path))
+        raise
+
+    try:
         cleanup.cleanup_old_downloads()
     except Exception:
         logger.exception('On-demand download cleanup failed')
 
-    size = os.path.getsize(path)
-    media_type = 'video/mp4' if file_format == 'mp4' else 'audio/mpeg'
-    token_entry = download_tokens.create(path, os.path.basename(path), media_type, size)
     logger.info(
         'download_ready platform=%s format=%s size_bytes=%s file=%s',
         platform,
@@ -258,7 +267,13 @@ def video_info(url: str):
 
 @app.post('/api/downloads', dependencies=[Depends(limit_download)])
 def create_download(request: DownloadRequest):
-    token_entry = _prepare_download(request.url, request.format, request.quality, request.title)
+    token_entry = _prepare_download(
+        request.url,
+        request.format,
+        request.quality,
+        request.title,
+        media_index=request.mediaIndex,
+    )
     download_id = token_entry['token']
     return {
         'downloadId': download_id,
@@ -285,10 +300,11 @@ def stream_download(download_id: str):
 @app.get('/api/download', dependencies=[Depends(limit_download)])
 def download_video_direct(
     url: str = Query(..., max_length=2048),
-    format: Literal['mp4', 'mp3'] = 'mp4',
+    format: Literal['mp4', 'mp3', 'jpg'] = 'mp4',
     quality: str | None = Query(default=None, max_length=40),
     title: str | None = Query(default=None, max_length=120),
+    mediaIndex: int | None = Query(default=None, ge=0, le=MAX_MEDIA_ITEMS - 1),
 ):
     """Legacy direct link: downloads and streams immediately."""
-    token_entry = _prepare_download(url, format, quality, title)
+    token_entry = _prepare_download(url, format, quality, title, media_index=mediaIndex)
     return _file_response_for_path(token_entry['path'], token_entry['fileName'], token_entry['mediaType'])

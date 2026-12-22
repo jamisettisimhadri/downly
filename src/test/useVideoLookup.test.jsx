@@ -130,10 +130,13 @@ describe('useVideoLookup', () => {
     expect(result.current.video).toBeNull();
   });
 
-  it('handles image-only posts with empty formats', async () => {
+  it('handles image-only posts with jpg format only', async () => {
     getVideoInfo.mockResolvedValueOnce({
       ...makeVideo('PHOTO'),
-      formats: [],
+      platform: 'instagram',
+      platformLabel: 'Instagram',
+      type: 'Instagram Post',
+      formats: ['jpg'],
       qualities: [],
       audioBitrates: [],
     });
@@ -144,8 +147,44 @@ describe('useVideoLookup', () => {
     });
 
     expect(result.current.status).toBe('ready');
-    expect(result.current.video.formats).toEqual([]);
-    expect(result.current.format).toBe('');
-    expect(result.current.selectedOption).toBeNull();
+    expect(result.current.video.formats).toEqual(['jpg']);
+    expect(result.current.format).toBe('jpg');
+    expect(result.current.selectedOption.label).toBe('Original');
+  });
+
+  it('selects default download option per carousel item', async () => {
+    getVideoInfo.mockResolvedValueOnce({
+      ...makeVideo('CAROUSEL'),
+      platform: 'instagram',
+      platformLabel: 'Instagram',
+      type: 'Instagram Carousel',
+      formats: ['jpg', 'mp4', 'mp3'],
+      isCarousel: true,
+      mediaItems: [
+        { index: 0, kind: 'image', formats: ['jpg'], qualities: [], audioBitrates: [] },
+        { index: 1, kind: 'image', formats: ['jpg'], qualities: [], audioBitrates: [] },
+        {
+          index: 2,
+          kind: 'video',
+          formats: ['mp4', 'mp3'],
+          qualities: [{ label: 'Original', size: '—', note: 'Source quality' }],
+          audioBitrates: [{ label: '192 kbps', size: '—', note: 'High' }],
+        },
+      ],
+    });
+
+    const { result } = renderHook(() => useVideoLookup());
+    await act(async () => {
+      await result.current.lookup('https://www.instagram.com/p/CAROUSEL/');
+    });
+
+    expect(result.current.selectedItemIndex).toBe(0);
+    expect(result.current.format).toBe('jpg');
+    await act(async () => {
+      result.current.selectItem(2);
+    });
+    expect(result.current.selectedItemIndex).toBe(2);
+    expect(result.current.format).toBe('mp4');
+    expect(result.current.selectedOption.label).toBe('Original');
   });
 });

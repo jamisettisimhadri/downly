@@ -68,7 +68,57 @@ def test_youtube_bitrate_helper_normalizes_values():
     assert youtube_service._bitrate_from('garbage') == '192'
 
 
-def test_instagram_image_only_post_has_no_formats(monkeypatch):
+@pytest.mark.parametrize(
+    ('detail', 'expected'),
+    [
+        ('ERROR: [youtube] abc: This video is unavailable', 'unavailable'),
+        ('ERROR: [youtube] abc: Private video', 'unavailable'),
+        ('ERROR: [youtube] abc: This video is DRM protected', 'DRM-protected'),
+        ('ERROR: [youtube] abc: Sign in to confirm you\'re not a bot', 'Configure browser cookies'),
+        ('ERROR: [youtube] abc: Video unavailable. This video is unavailable', 'unavailable'),
+    ],
+)
+def test_youtube_error_classification_gives_accurate_public_message(detail, expected):
+    service_error = youtube_service._classify_error(detail)
+    assert expected.lower() in service_error.public_message.lower()
+    assert detail not in service_error.public_message
+
+
+def test_youtube_error_classification_fails_fast_for_unavailable(monkeypatch):
+    calls = []
+
+    def failing_extract(*_args, **_kwargs):
+        calls.append(True)
+        raise RuntimeError('ERROR: [youtube] abc: This video is unavailable')
+
+    monkeypatch.setattr(youtube_service.yt_dlp, 'YoutubeDL', failing_extract)
+
+    with pytest.raises(ServiceError, match='unavailable'):
+        youtube_service.get_info('https://www.youtube.com/watch?v=abc')
+
+    assert len(calls) == 1
+
+
+def test_youtube_cookie_autodetection_and_proxy(monkeypatch, tmp_path):
+    monkeypatch.delenv('YOUTUBE_COOKIES_FILE', raising=False)
+    monkeypatch.delenv('YOUTUBE_COOKIES_FROM_BROWSER', raising=False)
+    monkeypatch.setenv('YOUTUBE_PROXY', 'http://proxy.example:8080')
+    cookie_dir = tmp_path / 'cookies'
+    cookie_dir.mkdir()
+    cookie_file = cookie_dir / 'youtube.txt'
+    cookie_file.write_text('# Netscape HTTP Cookie File\n')
+    backend_dir = tmp_path / 'backend'
+    backend_dir.mkdir()
+
+    monkeypatch.setattr(youtube_service, '__file__', str(backend_dir / 'services' / 'youtube_service.py'))
+    # Auto-detect ../cookies/youtube.txt relative to backend dir
+    options = youtube_service._base_options(['web_embedded'])
+    assert options['cookiefile'] == str(cookie_file)
+    assert options['proxy'] == 'http://proxy.example:8080'
+    assert options['extractor_args']['youtube']['player_client'] == ['web_embedded']
+
+
+def test_instagram_image_only_post_has_image_format_only(monkeypatch):
     post = SimpleNamespace(
         is_video=False,
         typename='GraphImage',
@@ -84,9 +134,11 @@ def test_instagram_image_only_post_has_no_formats(monkeypatch):
 
     result = instagram_service.get_info('https://www.instagram.com/p/PHOTO1/')
 
-    assert result['formats'] == []
+    assert result['formats'] == ['jpg']
     assert result['qualities'] == []
     assert result['audioBitrates'] == []
+    assert result['mediaItems'][0]['formats'] == ['jpg']
+    assert result['isCarousel'] is False
 
 
 def test_instagram_video_post_exposes_mp4_and_mp3(monkeypatch):
@@ -130,10 +182,12 @@ def test_instagram_carousel_with_video_exposes_formats(monkeypatch):
 
     result = instagram_service.get_info('https://www.instagram.com/p/CAR1/')
 
-    assert result['formats'] == ['mp4', 'mp3']
+    assert result['formats'] == ['jpg', 'mp4', 'mp3']
+    assert result['isCarousel'] is True
+    assert [item['formats'] for item in result['mediaItems']] == [['jpg'], ['mp4', 'mp3']]
 
 
-def test_instagram_image_only_carousel_has_empty_formats(monkeypatch):
+def test_instagram_image_only_carousel_has_image_formats_only(monkeypatch):
     post = SimpleNamespace(
         is_video=False,
         typename='GraphSidecar',
@@ -150,7 +204,8 @@ def test_instagram_image_only_carousel_has_empty_formats(monkeypatch):
 
     result = instagram_service.get_info('https://www.instagram.com/p/CAR2/')
 
-    assert result['formats'] == []
+    assert result['formats'] == ['jpg']
+    assert [item['formats'] for item in result['mediaItems']] == [['jpg'], ['jpg']]
 
 
 def test_instagram_download_rejects_image_only_post(monkeypatch):

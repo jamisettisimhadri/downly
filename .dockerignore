@@ -10,6 +10,8 @@ npm-debug.log*
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.idea/
+.vscode/
 
 backend/__pycache__
 backend/.pytest_cache

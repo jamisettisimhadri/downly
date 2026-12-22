@@ -50,10 +50,32 @@ function normalizeVideoInfo(data, url) {
     ? data.thumbnail
     : FALLBACK_THUMBNAILS[type] || FALLBACK_THUMBNAILS['YouTube Video'];
 
+  const allowedFormats = ['jpg', 'mp4', 'mp3'];
   const formats = Array.isArray(data?.formats)
-    ? data.formats.filter((item) => typeof item === 'string')
+    ? data.formats.filter((item) => allowedFormats.includes(item))
     : ['mp4'];
   const hasFormats = formats.length > 0;
+
+  const mediaItems = Array.isArray(data?.mediaItems)
+    ? data.mediaItems
+      .filter((item) => item && (item.kind === 'image' || item.kind === 'video'))
+      .map((item, index) => {
+        const itemFormats = Array.isArray(item.formats)
+          ? item.formats.filter((entry) => allowedFormats.includes(entry))
+          : item.kind === 'image' ? ['jpg'] : ['mp4'];
+        return {
+          index: Number.isInteger(item.index) ? item.index : index,
+          kind: item.kind,
+          title: item.title || `${index + 1}`,
+          formats: itemFormats,
+          qualities: normalizeOptions(item.qualities, [], { allowEmpty: true }),
+          audioBitrates: normalizeOptions(item.audioBitrates, [], { allowEmpty: true }),
+          thumbnail: /^https?:\/\//i.test(item.thumbnail || '') ? item.thumbnail : thumbnail,
+          duration: item.duration || '—',
+          views: item.views || '—',
+        };
+      })
+    : [];
 
   return {
     id: data?.id || `${platform}-${Date.now()}`,
@@ -70,14 +92,18 @@ function normalizeVideoInfo(data, url) {
     formats,
     qualities: normalizeOptions(
       data?.qualities,
-      hasFormats ? [{ label: 'Original', size: '—', note: 'Source quality' }] : [],
-      { allowEmpty: !hasFormats },
+      formats.includes('mp4') || formats.includes('mp3')
+        ? [{ label: 'Original', size: '—', note: 'Source quality' }]
+        : [],
+      { allowEmpty: !formats.includes('mp4') && !formats.includes('mp3') },
     ),
     audioBitrates: normalizeOptions(
       data?.audioBitrates,
-      hasFormats ? [{ label: '192 kbps', size: '—', note: 'Audio' }] : [],
-      { allowEmpty: !hasFormats },
+      formats.includes('mp3') ? [{ label: '192 kbps', size: '—', note: 'Audio' }] : [],
+      { allowEmpty: !formats.includes('mp3') },
     ),
+    mediaItems,
+    isCarousel: Boolean(data?.isCarousel) || mediaItems.length > 1,
     sourceUrl: url,
   };
 }
@@ -89,7 +115,7 @@ function formatBytes(bytes) {
 }
 
 function suggestedFileName(payload) {
-  const format = payload.format === 'mp3' ? 'mp3' : 'mp4';
+  const format = ['mp3', 'jpg'].includes(payload.format) ? payload.format : 'mp4';
   const base = (payload.title || payload.videoId || 'downly-video')
     .replace(/[<>:"/\\|?*]+/g, ' ')
     .replace(/[^\w\s-]/g, '')
@@ -117,8 +143,11 @@ async function requestSaveLocation(payload) {
     const handle = await window.showSaveFilePicker({
       suggestedName: fileName,
       types: [{
-        description: isAudio ? 'MP3 audio' : 'MP4 video',
-        accept: { [isAudio ? 'audio/mpeg' : 'video/mp4']: [`.${isAudio ? 'mp3' : 'mp4'}`] },
+        description: isAudio ? 'MP3 audio' : payload.format === 'jpg' ? 'JPG image' : 'MP4 video',
+        accept: {
+          [isAudio ? 'audio/mpeg' : payload.format === 'jpg' ? 'image/jpeg' : 'video/mp4']:
+            [`.${isAudio ? 'mp3' : payload.format === 'jpg' ? 'jpg' : 'mp4'}`],
+        },
       }],
     });
     return { handle, fileName };

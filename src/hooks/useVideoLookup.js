@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getVideoInfo } from '../services/api';
 import { validateUrl } from '../utils/url';
 
+const IMAGE_OPTION = { label: 'Original', size: '—', note: 'Image' };
+
 function initialState() {
   return {
     video: null,
@@ -9,7 +11,21 @@ function initialState() {
     error: '',
     format: 'mp4',
     selectedOption: null,
+    selectedItemIndex: 0,
   };
+}
+
+function optionsForFormat(video, format, itemIndex = 0) {
+  const item = video?.mediaItems?.[itemIndex];
+  if (format === 'jpg') return [IMAGE_OPTION];
+  if (item) return format === 'mp3' ? item.audioBitrates || [] : item.qualities || [];
+  return format === 'mp3' ? video?.audioBitrates || [] : video?.qualities || [];
+}
+
+function defaultFormatFor(video, itemIndex = 0) {
+  const item = video?.mediaItems?.[itemIndex];
+  const formats = item ? item.formats || [] : video?.formats || [];
+  return formats.includes('mp4') ? 'mp4' : formats[0] || '';
 }
 
 export function useVideoLookup() {
@@ -44,38 +60,34 @@ export function useVideoLookup() {
 
     if (!validation.valid) {
       setState({
-        video: null,
+        ...initialState(),
         status: 'error',
         error: validation.error,
-        format: 'mp4',
-        selectedOption: null,
       });
       return false;
     }
 
     setUrlInputState(validation.url);
     setState({
-      video: null,
+      ...initialState(),
       status: 'loading',
-      error: '',
-      format: 'mp4',
-      selectedOption: null,
     });
 
     try {
       const result = await getVideoInfo(validation.url, { signal: controller.signal });
       if (activeRequest.current.id !== requestId) return false;
+      if (!result) {
+        throw new Error('No media details were returned for that link.');
+      }
 
-      const formats = Array.isArray(result.formats) ? result.formats : [];
-      const nextFormat = formats.includes('mp4') ? 'mp4' : formats[0] || '';
-      const nextOptions = nextFormat === 'mp3' ? result.audioBitrates : result.qualities;
-
+      const nextFormat = defaultFormatFor(result, 0);
       setState({
         video: result,
         status: 'ready',
         error: '',
         format: nextFormat,
-        selectedOption: (nextOptions || [])[0] || null,
+        selectedItemIndex: 0,
+        selectedOption: optionsForFormat(result, nextFormat, 0)[0] || null,
       });
       return true;
     } catch (requestError) {
@@ -83,11 +95,9 @@ export function useVideoLookup() {
         return false;
       }
       setState({
-        video: null,
+        ...initialState(),
         status: 'error',
         error: requestError.message || 'Something went wrong while reading that link.',
-        format: 'mp4',
-        selectedOption: null,
       });
       return false;
     } finally {
@@ -107,11 +117,23 @@ export function useVideoLookup() {
   const changeFormat = useCallback((nextFormat) => {
     setState((current) => {
       if (!current.video) return { ...current, format: nextFormat, selectedOption: null };
-      const options = nextFormat === 'mp3' ? current.video.audioBitrates : current.video.qualities;
       return {
         ...current,
         format: nextFormat,
-        selectedOption: (options || [])[0] || null,
+        selectedOption: optionsForFormat(current.video, nextFormat, current.selectedItemIndex)[0] || null,
+      };
+    });
+  }, []);
+
+  const selectItem = useCallback((index) => {
+    setState((current) => {
+      if (!current.video) return current;
+      const nextFormat = defaultFormatFor(current.video, index);
+      return {
+        ...current,
+        selectedItemIndex: index,
+        format: nextFormat,
+        selectedOption: optionsForFormat(current.video, nextFormat, index)[0] || null,
       };
     });
   }, []);
@@ -128,10 +150,12 @@ export function useVideoLookup() {
     error: state.error,
     format: state.format,
     selectedOption: state.selectedOption,
+    selectedItemIndex: state.selectedItemIndex,
     setSelectedOption,
     lookup,
     reset,
     clearPreview,
     changeFormat,
+    selectItem,
   };
 }

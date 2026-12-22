@@ -14,7 +14,8 @@ const INSTAGRAM_HOSTS = ['instagram.com', 'www.instagram.com', 'm.instagram.com'
 export function normalizeUrl(rawValue) {
   const value = rawValue.trim();
   if (!value) return '';
-  return /^https?:\/\//i.test(value) ? value : `https://${value}`;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(value)) return value;
+  return `https://${value}`;
 }
 
 function getHostname(url) {
@@ -90,10 +91,17 @@ export function validateUrl(rawValue) {
   }
 
   const path = parsed.pathname.replace(/\/+$/, '');
-  const hasId =
-    parsed.searchParams.has('v') ||
-    /^\/(watch|shorts|reel|reels|p|tv)\/[^/]+/.test(path) ||
-    /^[A-Za-z0-9_-]{6,}$/.test(path.slice(1));
+  const host = parsed.hostname.toLowerCase();
+  const idPattern = /^[A-Za-z0-9_-]{3,128}$/;
+  let hasId = false;
+  if (platform === PLATFORM.YOUTUBE) {
+    hasId =
+      (path === '/watch' && idPattern.test(parsed.searchParams.get('v') || '')) ||
+      /^\/(shorts|embed|live)\/[A-Za-z0-9_-]{3,128}$/.test(path) ||
+      (['youtu.be', 'www.youtu.be'].includes(host) && idPattern.test(path.slice(1)));
+  } else {
+    hasId = /^\/(reel|reels|p|tv)\/[A-Za-z0-9_-]{3,128}$/.test(path);
+  }
 
   if (!hasId) {
     return { valid: false, platform, error: 'We could not find a video in that link.', url };

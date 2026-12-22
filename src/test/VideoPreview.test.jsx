@@ -82,4 +82,149 @@ describe('VideoPreview', () => {
 
     expect(onDownload).toHaveBeenCalledWith(baseVideo.qualities[0]);
   });
+
+  it('shows only the JPG option for image-only posts and downloads as jpg', async () => {
+    const onDownload = vi.fn();
+    const imagePost = {
+      ...baseVideo,
+      platform: 'instagram',
+      platformLabel: 'Instagram',
+      type: 'Instagram Post',
+      formats: ['jpg'],
+      qualities: [],
+      audioBitrates: [],
+    };
+
+    render(
+      <VideoPreview
+        video={imagePost}
+        format="jpg"
+        selectedOption={{ label: 'Original', size: '—', note: 'Image' }}
+        onFormatChange={vi.fn()}
+        onOptionChange={vi.fn()}
+        onDownload={onDownload}
+        onReset={vi.fn()}
+        isDownloading={false}
+        progress={0}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: /jpg image/i })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /mp4 video/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /mp3 audio/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('Video quality')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /download image/i }));
+    expect(onDownload).toHaveBeenCalledWith(
+      { label: 'Original', size: '—', note: 'Image' },
+      { format: 'jpg', mediaIndex: null },
+    );
+  });
+
+  it('renders each carousel item with its own format and download target', async () => {
+    const onDownload = vi.fn();
+    const carousel = {
+      ...baseVideo,
+      platform: 'instagram',
+      platformLabel: 'Instagram',
+      type: 'Instagram Carousel',
+      formats: ['jpg', 'mp4', 'mp3'],
+      isCarousel: true,
+      mediaItems: [
+        {
+          index: 0,
+          kind: 'image',
+          title: '1 of 3',
+          formats: ['jpg'],
+          qualities: [],
+          audioBitrates: [],
+          thumbnail: 'https://example.com/1.jpg',
+        },
+        {
+          index: 1,
+          kind: 'image',
+          title: '2 of 3',
+          formats: ['jpg'],
+          qualities: [],
+          audioBitrates: [],
+          thumbnail: 'https://example.com/2.jpg',
+        },
+        {
+          index: 2,
+          kind: 'video',
+          title: '3 of 3',
+          formats: ['mp4', 'mp3'],
+          qualities: [{ label: 'Original', size: '—', note: 'Source quality' }],
+          audioBitrates: [{ label: '192 kbps', size: '—', note: 'High' }],
+          thumbnail: 'https://example.com/3.jpg',
+        },
+      ],
+    };
+
+    render(
+      <VideoPreview
+        video={carousel}
+        format="jpg"
+        selectedOption={{ label: 'Original', size: '—', note: 'Image' }}
+        onFormatChange={vi.fn()}
+        onOptionChange={vi.fn()}
+        onDownload={onDownload}
+        onReset={vi.fn()}
+        isDownloading={false}
+        progress={0}
+      />,
+    );
+
+    expect(screen.getByText(/carousel · 3 media items/i)).toBeInTheDocument();
+    const imageButtons = screen.getAllByRole('button', { name: /download image/i });
+    expect(imageButtons).toHaveLength(2);
+
+    await userEvent.click(imageButtons[1]);
+    expect(onDownload).toHaveBeenCalledWith(
+      { label: 'Original', size: '—', note: 'Image' },
+      { format: 'jpg', mediaIndex: 1 },
+    );
+
+    const formatButtons = screen.getAllByRole('button', { name: 'MP3' });
+    await userEvent.click(formatButtons[0]);
+    await userEvent.click(screen.getByRole('button', { name: /^download$/i }));
+    expect(onDownload).toHaveBeenLastCalledWith(
+      { label: '192 kbps', size: '—', note: 'High' },
+      { format: 'mp3', mediaIndex: 2 },
+    );
+  });
+
+  it('displays YouTube Shorts title, duration and resolutions', () => {
+    const short = {
+      ...baseVideo,
+      type: 'YouTube Shorts',
+      title: 'Quick tip',
+      duration: '0:35',
+      formats: ['mp4', 'mp3'],
+      qualities: [
+        { label: '1080p', size: '—', note: 'Full HD' },
+        { label: '720p', size: '—', note: 'HD' },
+      ],
+    };
+
+    render(
+      <VideoPreview
+        video={short}
+        format="mp4"
+        selectedOption={short.qualities[0]}
+        onFormatChange={vi.fn()}
+        onOptionChange={vi.fn()}
+        onDownload={vi.fn()}
+        onReset={vi.fn()}
+        isDownloading={false}
+        progress={0}
+      />,
+    );
+
+    expect(screen.getByText('YouTube Shorts')).toBeInTheDocument();
+    expect(screen.getByText('Quick tip')).toBeInTheDocument();
+    expect(screen.getByText(/0:35/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /1080p/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /720p/i })).toBeInTheDocument();
+  });
 });
