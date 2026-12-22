@@ -35,7 +35,7 @@ export default function HomePage() {
   const [selectedPlatform, setSelectedPlatform] = useState(null);
   const {
     urlInput, setUrlInput, video, status, error, format, selectedOption,
-    setSelectedOption, lookup, reset, clearError, changeFormat,
+    setSelectedOption, lookup, reset, clearPreview, changeFormat,
   } = useVideoLookup();
   const { addEntry, updateEntry } = useHistoryContext();
   const { isDownloading, progress, startDownload } = useDownload({ addEntry, updateEntry });
@@ -53,7 +53,9 @@ export default function HomePage() {
   const handleInputChange = (value) => {
     setUrlInput(value);
     setSelectedPlatform(detectPlatform(value));
-    if (error) clearError();
+    if (video || status === 'loading' || status === 'error') {
+      clearPreview();
+    }
   };
 
   const handlePlatformSelect = (platform, sampleUrl) => {
@@ -94,7 +96,7 @@ export default function HomePage() {
 
             <div className="hero__assurances">
               <span><CheckCircle2 size={15} /> Free to try</span>
-              <span><ShieldCheck size={15} /> Private by default</span>
+              <span><ShieldCheck size={15} /> History stays in your browser</span>
               <span><Zap size={15} /> Ready in seconds</span>
             </div>
 

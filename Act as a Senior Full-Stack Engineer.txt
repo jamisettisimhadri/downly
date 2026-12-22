@@ -1,0 +1,355 @@
+Act as a Senior Full-Stack Engineer, Python/FastAPI Backend Engineer, React Developer, DevOps Engineer, and Security Engineer.
+Your task is to inspect, fix, test, and improve the **existing Downly YouTube and Instagram video downloader project**. Implement every requirement below directly in the existing codebase.
+
+## 1. Important working rules
+
+- First inspect the complete repository structure and understand the existing architecture.
+- Read the existing frontend, backend, Docker, Nginx, configuration, and documentation files.
+- Preserve the existing React UI, design, components, and overall user experience.
+- Do not unnecessarily rewrite the application or replace its architecture.
+- Do not introduce unnecessary dependencies.
+- Do not use class inheritance or parent/child class patterns.
+- Follow clean code principles and use reusable functions and modules.
+- Never leave placeholder implementations, TODO comments, or fake success responses.
+- Do not remove existing working features.
+- Do not expose secrets, internal server paths, or sensitive exception details.
+- Before changing Git history, inspect repository status, remotes, branches, and existing commits. Never force-push without explicit approval.
+- Implement the changes, not just provide recommendations.
+
+## 2. P0 – Critical fixes
+
+### A. Remove accidentally committed downloaded media
+
+- Find accidentally committed MP4, TXT metadata, and other generated download files.
+- Remove generated media from the repository.
+- Update `.gitignore` and `.dockerignore` to exclude downloaded media, temporary files, metadata, cache, logs, and generated artifacts.
+- Ensure Docker images do not contain old downloaded files.
+- Inspect Git history for previously committed media.
+- If history cleanup is necessary, prepare a safe history-cleanup plan.
+- Do not rewrite shared Git history or force-push without my explicit approval.
+- Explain how to coordinate history cleanup with collaborators.
+
+### B. Implement API rate limiting
+
+Protect expensive endpoints, especially:
+
+- `GET /api/videos/info`
+- `POST /api/downloads`
+- `GET /api/download`
+
+Requirements:
+
+- Implement configurable per-IP rate limiting.
+- Use stricter limits for video extraction and download operations.
+- Return HTTP 429 when limits are exceeded.
+- Include appropriate rate-limit headers and retry information.
+- Configure limits using environment variables.
+- Support production deployment correctly, including proxy-aware client IP handling.
+- Do not blindly trust forwarded IP headers.
+- Avoid race conditions in rate-limit tracking.
+- Use Redis-backed rate limiting if the deployment is distributed; otherwise provide a safe documented single-instance configuration.
+- Add tests for allowed and blocked requests.
+
+### C. Implement automatic download cleanup
+
+Prevent unlimited storage growth.
+
+Requirements:
+
+- Automatically remove expired downloaded files.
+- Configure download expiration through environment variables.
+- Run cleanup periodically without starting duplicate cleanup workers unnecessarily.
+- Delete only files inside the configured download directory.
+- Prevent path traversal and accidental deletion outside that directory.
+- Handle locked files and cleanup failures safely.
+- Log cleanup results.
+- Add a maximum storage or download retention policy.
+- Ensure Docker volume behavior is documented.
+- Add tests for expiration, valid files, invalid paths, and cleanup failures.
+
+### D. Fix image-only Instagram posts
+
+Inspect the Instagram extraction and frontend format normalization logic.
+
+Requirements:
+
+- Correctly distinguish image-only posts from video posts.
+- Do not display MP4 or MP3 options for image-only posts.
+- Preserve an explicitly empty `formats` array.
+- Do not convert an empty array into a default MP4 option.
+- Show a clear message when the Instagram post does not contain downloadable video.
+- Ensure backend validation rejects unsupported download formats.
+- Handle Instagram carousels and mixed media safely.
+- Add regression tests for image-only, video, and carousel posts.
+
+## 3. P1 – Important fixes
+
+### A. Fix stale video previews
+
+When the user changes the URL:
+
+- Immediately clear the previous video preview and selected format.
+- Clear old download metadata.
+- Prevent downloading the previous video's content using a newly entered URL.
+- Disable download actions until the new URL has been successfully validated.
+- Keep the existing UI behavior and styling.
+
+### B. Fix concurrent lookup race conditions
+
+Inspect `useVideoLookup.js` and related API services.
+
+Requirements:
+
+- Implement `AbortController` or a request identifier.
+- Cancel previous requests when a new lookup begins.
+- Ignore outdated responses.
+- Prevent old requests from overwriting newer results.
+- Handle component unmounting safely.
+- Ensure loading and error states remain consistent.
+- Test multiple overlapping lookup requests.
+
+### C. Replace Blob-based downloads
+
+Inspect the current frontend download implementation.
+
+The frontend currently accumulates response chunks and creates a Blob, which can consume excessive memory for large videos.
+
+Requirements:
+
+- Replace unnecessary full-file Blob accumulation.
+- Prefer a browser-native download flow using a secure, short-lived download URL or another appropriate streaming-compatible approach.
+- Preserve download progress and error handling where technically possible.
+- Ensure temporary download URLs cannot expose arbitrary server files.
+- Validate download identifiers and file ownership or access permissions as appropriate.
+- Preserve supported formats and quality selection.
+- Handle large files without loading the entire file into JavaScript memory.
+- Do not introduce a security vulnerability while changing download delivery.
+
+### D. Fix Instagram MP3 bitrate selection
+
+Inspect Instagram audio conversion logic.
+
+Requirements:
+
+- Use FFmpeg's actual bitrate option, such as `-b:a 320k`, when a fixed bitrate is requested.
+- Do not confuse `-q:a` variable-quality settings with fixed kbps settings.
+- Support valid bitrate options.
+- Validate bitrate input on the backend.
+- Use sensible defaults.
+- Handle FFmpeg failures correctly.
+- Add tests for bitrate argument generation.
+
+### E. Fix YouTube bitrate parsing
+
+Inspect YouTube format extraction.
+
+Requirements:
+
+- Support floating-point values such as `128.0` and integer values such as `128`.
+- Validate missing, null, and malformed bitrate values.
+- Normalize numeric bitrate values consistently.
+- Sort quality options correctly.
+- Avoid invalid or duplicate format entries.
+- Add tests for integer, float, null, and malformed `abr` values.
+
+### F. Remove hardcoded FFmpeg path
+
+- Remove machine-specific Windows paths.
+- Support an environment variable such as `FFMPEG_PATH`.
+- Otherwise discover FFmpeg through the system PATH.
+- Validate FFmpeg availability during startup or when conversion is requested.
+- Return a clear configuration error if FFmpeg is unavailable.
+- Ensure compatibility with Windows, Linux, and Docker.
+- Update `.env.example` and documentation.
+
+### G. Improve Docker security
+
+Inspect both Dockerfiles and `docker-compose.yml`.
+
+Implement:
+
+- A dedicated non-root application user.
+- Correct file and directory permissions.
+- Minimal production images.
+- Appropriate container security settings.
+- Health checks for backend and frontend/reverse proxy services.
+- Docker Compose health-based service dependencies.
+- Configurable CPU and memory limits or documented deployment equivalents.
+- Avoid unnecessary exposed ports.
+- Avoid copying `.env`, Git history, downloaded media, or development artifacts into images.
+- Use environment variables for runtime configuration.
+- Ensure persistent download storage works with the non-root user.
+- Keep secrets outside Docker images.
+
+Verify that the application can build and start with the updated configuration.
+
+## 4. P2 – Improvements
+
+### A. Add automated tests
+
+Create a proper testing structure.
+
+Backend:
+- Use pytest.
+- Test API endpoints.
+- Test rate limiting.
+- Test cleanup behavior.
+- Test Instagram image-only posts.
+- Test YouTube bitrate parsing.
+- Test FFmpeg configuration.
+- Test validation and error responses.
+
+Frontend:
+- Use Vitest and React Testing Library if compatible with the existing Vite setup.
+- Test URL changes and stale preview clearing.
+- Test concurrent lookup behavior.
+- Test image-only Instagram handling.
+- Test download error and loading states.
+
+Integration:
+- Test frontend/backend API contracts.
+- Test Docker health checks.
+- Test download lifecycle and cleanup.
+
+Use mocks for external YouTube and Instagram services. Tests must not make real downloads or depend on external websites.
+
+### B. Improve environment configuration
+
+Review:
+
+- `.env.example`
+- `backend/.env.example`
+- Docker Compose configuration
+- README setup instructions
+- Backend settings and frontend environment variables
+
+Requirements:
+
+- Establish one clear source of truth for configuration.
+- Document local development and Docker deployment separately.
+- Ensure environment files are loaded correctly.
+- Do not assume a `.env` file loads automatically unless the application explicitly supports it.
+- Validate required environment variables.
+- Provide safe development defaults.
+- Never commit real credentials or secrets.
+- Document every new environment variable.
+
+### C. Correct privacy messaging
+
+Review the UI, README, and privacy-related text.
+
+Clearly explain:
+
+- Video URLs are sent to the backend for processing.
+- Video extraction and download processing happen on the server.
+- Downloaded files may temporarily exist on server storage.
+- Browser download history is stored locally in browser storage.
+- Download retention and cleanup behavior.
+- Whether logs contain request information.
+- What information is retained and for how long.
+
+Remove misleading claims that all links and downloads remain exclusively in the browser.
+
+Keep the privacy explanation simple and accurate.
+
+### D. Add structured logging and monitoring
+
+Implement:
+
+- Python standard structured logging or an appropriate lightweight logging solution.
+- Consistent log levels.
+- Request IDs or correlation IDs.
+- Request duration tracking.
+- Download success/failure logging.
+- Extraction failure logging.
+- Cleanup activity logging.
+- Rate-limit event logging.
+- Sanitized error messages.
+- Health endpoint for service monitoring.
+- Avoid logging cookies, credentials, authorization headers, or sensitive URL query parameters.
+- Configure log levels using environment variables.
+- Ensure logs work in Docker using stdout/stderr.
+
+Do not log entire sensitive URLs.
+
+## 5. Code quality requirements
+
+- Follow PEP 8 for Python.
+- Use appropriate type hints.
+- Use reusable functions and clear module boundaries.
+- Keep React hooks focused and reusable.
+- Handle errors consistently.
+- Avoid duplicate logic.
+- Avoid unnecessary global mutable state.
+- Validate all user-controlled input.
+- Add comments only where they improve understanding.
+- Keep the code easy for a fresher developer to understand and maintain.
+
+## 6. Documentation
+
+Update README.md with:
+
+1. Project overview.
+2. Technology stack.
+3. Architecture.
+4. Prerequisites.
+5. Local installation.
+6. Environment configuration.
+7. Local frontend/backend startup.
+8. Docker setup.
+9. API endpoints.
+10. Rate-limiting configuration.
+11. Automatic download cleanup.
+12. FFmpeg configuration.
+13. Running tests.
+14. Production deployment guidance.
+15. Security and privacy notes.
+16. Known limitations.
+
+Ensure all commands match the actual implementation.
+
+## 7. Final verification
+
+After implementation:
+
+- Run backend tests.
+- Run frontend tests.
+- Run linting if configured.
+- Run frontend production build.
+- Validate Python imports and syntax.
+- Build Docker images.
+- Validate Docker Compose configuration.
+- Check that health endpoints work.
+- Check that generated media is excluded from Git and Docker build contexts.
+- Review the final Git diff.
+- Confirm no secrets or generated downloads are included.
+- Do not claim a test passed unless it was actually executed.
+
+If any test cannot run because a dependency, service, or environment is unavailable, clearly report the limitation.
+
+## 8. Final deliverables
+
+At completion, provide:
+
+1. Summary of all implemented fixes.
+2. List of modified and created files.
+3. Explanation of important security changes.
+4. New environment variables and their purpose.
+5. Commands to run locally.
+6. Commands to run tests.
+7. Docker build and startup commands.
+8. Test results with passed/failed/not-run status.
+9. Any remaining issues.
+10. Git commands for committing and pushing the changes.
+
+Use meaningful commit suggestions, for example:
+
+- `fix: secure download API and add rate limiting`
+- `fix: handle Instagram image-only posts`
+- `fix: prevent stale video lookup results`
+- `feat: add automatic download cleanup`
+- `security: harden Docker deployment`
+- `test: add backend and frontend regression tests`
+- `docs: update setup and privacy documentation`
+
+**Final instruction:** Work through all requirements systematically. Do not stop after creating a plan. Inspect the actual code, implement the fixes, run available verification, and report honestly. Preserve the existing Downly application and UI wherever possible. If an operation is destructive or requires rewriting shared Git history, stop and request my approval before executing it.

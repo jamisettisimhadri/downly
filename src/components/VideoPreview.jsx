@@ -28,6 +28,7 @@ export default function VideoPreview({
   isDownloading,
   progress,
 }) {
+  const hasDownloadableVideo = Array.isArray(video.formats) && video.formats.length > 0;
   const options = format === 'mp3' ? video.audioBitrates || [] : video.qualities || [];
   const activeOption = options.find((option) => option.label === selectedOption?.label) || options[0];
 
@@ -53,80 +54,89 @@ export default function VideoPreview({
 
         <div className="preview-card__divider" />
 
-        <div className="option-group">
-          <div className="option-group__head">
-            <span>Output format</span>
-            <span className="option-group__hint">MP3 where supported</span>
+        {!hasDownloadableVideo ? (
+          <div className="preview-card__notice" role="status">
+            <strong>This post does not contain downloadable video.</strong>
+            <p>Image-only Instagram posts cannot be downloaded as MP4 or MP3. Try a Reel, video, or a post that includes video.</p>
           </div>
-          <div className="format-options">
-            {FORMATS.map(({ id, label, Icon }) => {
-              const disabled = !video.formats.includes(id);
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className={`format-option ${format === id ? 'format-option--active' : ''}`}
-                  onClick={() => onFormatChange(id)}
-                  disabled={disabled || isDownloading}
-                  title={disabled ? 'Audio is not available for this video' : label}
-                >
-                  <Icon size={18} />
-                  {label}
-                  {format === id && <Check size={15} className="format-option__check" />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        ) : (
+          <>
+            <div className="option-group">
+              <div className="option-group__head">
+                <span>Output format</span>
+                <span className="option-group__hint">MP3 where supported</span>
+              </div>
+              <div className="format-options">
+                {FORMATS.map(({ id, label, Icon }) => {
+                  const disabled = !video.formats.includes(id);
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`format-option ${format === id ? 'format-option--active' : ''}`}
+                      onClick={() => onFormatChange(id)}
+                      disabled={disabled || isDownloading}
+                      title={disabled ? 'Audio is not available for this video' : label}
+                    >
+                      <Icon size={18} />
+                      {label}
+                      {format === id && <Check size={15} className="format-option__check" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-        <div className="option-group">
-          <div className="option-group__head">
-            <span>{format === 'mp3' ? 'Audio quality' : 'Video quality'}</span>
-            <span className="option-group__hint">{activeOption?.note || 'Select one'}</span>
-          </div>
-          <div className="quality-options">
-            {options.map((option) => (
+            <div className="option-group">
+              <div className="option-group__head">
+                <span>{format === 'mp3' ? 'Audio quality' : 'Video quality'}</span>
+                <span className="option-group__hint">{activeOption?.note || 'Select one'}</span>
+              </div>
+              <div className="quality-options">
+                {options.map((option) => (
+                  <button
+                    key={option.label}
+                    type="button"
+                    className={`quality-option ${activeOption?.label === option.label ? 'quality-option--active' : ''}`}
+                    onClick={() => onOptionChange(option)}
+                    disabled={isDownloading}
+                  >
+                    <span>
+                      <strong>{option.label}</strong>
+                      <small>{option.size}</small>
+                    </span>
+                    {activeOption?.label === option.label && <Check size={15} />}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="preview-card__footer">
+              <div className="preview-card__summary">
+                <span>Your selection</span>
+                <strong>{format.toUpperCase()} · {activeOption?.label || '—'}</strong>
+                <small>≈ {activeOption?.size || '—'} estimated</small>
+              </div>
               <button
-                key={option.label}
                 type="button"
-                className={`quality-option ${activeOption?.label === option.label ? 'quality-option--active' : ''}`}
-                onClick={() => onOptionChange(option)}
-                disabled={isDownloading}
+                className="button button--primary preview-card__download"
+                onClick={() => onDownload(activeOption)}
+                disabled={!activeOption || isDownloading}
               >
-                <span>
-                  <strong>{option.label}</strong>
-                  <small>{option.size}</small>
-                </span>
-                {activeOption?.label === option.label && <Check size={15} />}
+                {isDownloading ? (
+                  <><Loader2 className="spin" size={18} /> {progress > 0 ? `Downloading ${progress}%` : 'Preparing file...'}</>
+                ) : (
+                  <><Download size={18} /> Download now</>
+                )}
               </button>
-            ))}
-          </div>
-        </div>
+            </div>
 
-        <div className="preview-card__footer">
-          <div className="preview-card__summary">
-            <span>Your selection</span>
-            <strong>{format.toUpperCase()} · {activeOption?.label}</strong>
-            <small>≈ {activeOption?.size} estimated</small>
-          </div>
-          <button
-            type="button"
-            className="button button--primary preview-card__download"
-            onClick={() => onDownload(activeOption)}
-            disabled={!activeOption || isDownloading}
-          >
-            {isDownloading ? (
-              <><Loader2 className="spin" size={18} /> {progress > 0 ? `Downloading ${progress}%` : 'Preparing file...'}</>
-            ) : (
-              <><Download size={18} /> Download now</>
+            {isDownloading && (
+              <div className="progress-track" aria-label={`Download progress ${progress}%`}>
+                <span style={{ width: `${progress}%` }} />
+              </div>
             )}
-          </button>
-        </div>
-
-        {isDownloading && (
-          <div className="progress-track" aria-label={`Download progress ${progress}%`}>
-            <span style={{ width: `${progress}%` }} />
-          </div>
+          </>
         )}
 
         <button type="button" className="link-button preview-card__reset" onClick={onReset} disabled={isDownloading}>

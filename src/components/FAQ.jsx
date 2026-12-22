@@ -4,15 +4,15 @@ import SectionHeading from './SectionHeading';
 const QUESTIONS = [
   {
     q: 'Do I need an account?',
-    a: 'No. Paste a link, preview it and download. Your download history is stored locally in your browser.',
+    a: 'No. Paste a link, preview it and download. Your download history is stored locally in your browser, not on the server.',
   },
   {
     q: 'Which formats can I choose?',
-    a: 'MP4 video is available for every supported source. MP3 audio appears whenever the video has a separate audio track, along with a few bitrate options.',
+    a: 'MP4 video is available for every supported source. MP3 audio appears whenever the video has a separate audio track, along with a few bitrate options. Image-only Instagram posts do not offer MP4/MP3 downloads.',
   },
   {
-    q: 'Is this free to use?',
-    a: 'The interface is free and open to try. Sample previews in this demo use realistic mock data until a download service is connected.',
+    q: 'How is my link handled?',
+    a: 'The URL you paste is sent to the Downly backend so it can fetch video details and prepare the file. Temporary download files may be stored on the server and are removed automatically after the configured retention period.',
   },
   {
     q: 'Am I allowed to download any video?',

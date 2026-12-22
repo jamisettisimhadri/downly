@@ -28,8 +28,8 @@ function getHostname(url) {
 export function detectPlatform(url) {
   const host = getHostname(url);
   if (!host) return null;
-  if (YOUTUBE_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) return PLATFORM.YOUTUBE;
-  if (INSTAGRAM_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) return PLATFORM.INSTAGRAM;
+  if (YOUTUBE_HOSTS.includes(host)) return PLATFORM.YOUTUBE;
+  if (INSTAGRAM_HOSTS.includes(host)) return PLATFORM.INSTAGRAM;
   return null;
 }
 
@@ -64,6 +64,19 @@ export function validateUrl(rawValue) {
 
   if (!['http:', 'https:'].includes(parsed.protocol)) {
     return { valid: false, platform: null, error: 'Only http and https links are supported.', url };
+  }
+
+  if (/:\/\/[^/?#]*@/.test(url) || parsed.username || parsed.password) {
+    return {
+      valid: false,
+      platform: null,
+      error: 'Links with embedded credentials are not allowed.',
+      url,
+    };
+  }
+
+  if (parsed.port && !['80', '443'].includes(parsed.port)) {
+    return { valid: false, platform: null, error: 'Use a standard http or https link.', url };
   }
 
   const platform = detectPlatform(url);

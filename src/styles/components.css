@@ -662,3 +662,13 @@
   .history-row__date { display: none; }
   .history-list__note { display: none; }
 }
+
+/* Image-only / unsupported media notice */
+.preview-card__notice {
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--amber-soft) 55%, transparent);
+}
+.preview-card__notice strong { display: block; margin-bottom: 6px; }
+.preview-card__notice p { margin: 0; color: var(--muted); line-height: 1.6; }

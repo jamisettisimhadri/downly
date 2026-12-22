@@ -9,7 +9,7 @@ export default function Footer() {
         <div className="footer__brand">
           <Logo />
           <p>
-            A simpler way to save the videos you love. Fast, private and beautifully straightforward.
+            A simpler way to save the videos you love. Fast, simple and beautifully straightforward.
           </p>
           <div className="footer__socials">
             <a href="https://instagram.com" target="_blank" rel="noreferrer" aria-label="Instagram">
@@ -41,7 +41,7 @@ export default function Footer() {
 
         <div className="footer__column footer__note">
           <h4>Good to know</h4>
-          <p>Downly is a demo interface. Only download content you own or have permission to save.</p>
+          <p>Links you submit are processed by the Downly server to fetch video info and prepare downloads. Only download content you own or have permission to save.</p>
           <span className="footer__status"><i /> All systems operational</span>
         </div>
       </div>

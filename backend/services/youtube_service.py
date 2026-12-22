@@ -1,9 +1,13 @@
+import config  # noqa: F401  Loads backend/.env for local development.
+import logging
 import os
 import re
 import uuid
 from datetime import datetime
 
 import yt_dlp
+
+from errors import ServiceError
 
 from .common import (
     detect_content_type,
@@ -12,9 +16,13 @@ from .common import (
     find_downloaded_file,
     format_duration,
     format_views,
+    normalize_audio_bitrate,
     normalize_url,
+    require_ffmpeg,
     safe_filename,
 )
+
+logger = logging.getLogger('downly')
 
 # YouTube frequently challenges the default web client with "Sign in to
 # confirm you're not a bot". These clients usually work without an account.
@@ -28,8 +36,7 @@ def _height_from(quality):
 
 
 def _bitrate_from(quality):
-    match = re.search(r'(\d{2,4})', quality or '')
-    return str(match.group(1)) if match else '192'
+    return str(normalize_audio_bitrate(quality))
 
 
 def _base_options(client=None):
@@ -70,11 +77,12 @@ def _extract(url):
         except Exception as error:
             first_line = str(error).splitlines()[0] if str(error) else 'unknown error'
             errors.append(f'{client or "default"}: {first_line}')
+            logger.warning('YouTube client %s failed: %s', client or 'default', first_line)
 
     detail = errors[0] if errors else 'unknown error'
-    raise RuntimeError(
-        'YouTube blocked this request. Try again in a moment or add browser cookies '
-        f'(see backend/.env.example). Details: {detail}'
+    raise ServiceError(
+        'YouTube blocked this request. Try again shortly or configure browser cookies.',
+        f'YouTube metadata lookup failed: {detail}',
     )
 
 
@@ -100,13 +108,20 @@ def get_info(url):
         for height in supported
     ]
 
-    bitrates = sorted(
-        {
-            int(item['abr']) for item in formats
-            if item.get('abr') and item.get('vcodec') == 'none' and str(item['abr']).isdigit()
-        },
-        reverse=True,
-    )
+    bitrates = set()
+    for item in formats:
+        if item.get('vcodec') != 'none':
+            continue
+        abr = item.get('abr')
+        if abr is None or abr == '':
+            continue
+        try:
+            value = int(float(abr))
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            bitrates.add(value)
+    bitrates = sorted(bitrates, reverse=True)
     preferred = [rate for rate in (320, 192, 128) if rate in bitrates]
     if not preferred:
         preferred = bitrates[:3]
@@ -153,8 +168,8 @@ def download(url, file_format='mp4', quality=None, title=None):
     })
 
     if file_format == 'mp3':
-        if not ffmpeg:
-            raise RuntimeError('MP3 conversion needs FFmpeg, which was not found on this system.')
+        ffmpeg = require_ffmpeg()
+        options['ffmpeg_location'] = ffmpeg
         options.update({
             'format': 'bestaudio/best',
             'postprocessors': [{
@@ -183,8 +198,14 @@ def download(url, file_format='mp4', quality=None, title=None):
     try:
         with yt_dlp.YoutubeDL(options) as ydl:
             ydl.download([url])
+    except ServiceError:
+        raise
     except Exception as error:
-        raise RuntimeError(f'YouTube download failed: {error}') from error
+        logger.exception('YouTube download failed')
+        raise ServiceError(
+            'The YouTube download failed. Try another format or try again later.',
+            f'yt-dlp download error: {error}',
+        ) from error
 
     source = find_downloaded_file(folder, extension)
     destination = os.path.join(folder, safe_filename(title, extension))

@@ -41,16 +41,23 @@ export function useDownload({ addEntry, updateEntry }) {
         },
         setProgress,
       );
+      const savedToDisk = result.savedToDisk !== false;
       updateEntry(entry.id, { status: 'completed', size: result.size });
       toast.success(
-        'Download complete',
-        `${format.toUpperCase()} · ${option.label} saved to your history.`,
+        savedToDisk ? 'Download complete' : 'Download started',
+        savedToDisk
+          ? `${format.toUpperCase()} · ${option.label} saved to your chosen file.`
+          : `${format.toUpperCase()} · ${option.label} opened in your browser. Use Save again if needed.`,
         result.fallbackUrl ? { label: 'Save again', href: result.fallbackUrl } : undefined,
       );
       return true;
     } catch (error) {
       updateEntry(entry.id, { status: 'failed' });
-      toast.error('Download failed', error.message || 'Please try again with another option.');
+      if (error?.name === 'DownloadCancelledError') {
+        toast.info('Download cancelled', 'No file was saved.');
+      } else {
+        toast.error('Download failed', error.message || 'Please try again with another option.');
+      }
       return false;
     } finally {
       setIsDownloading(false);

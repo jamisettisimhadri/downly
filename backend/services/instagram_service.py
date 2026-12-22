@@ -1,3 +1,5 @@
+import config  # noqa: F401  Loads backend/.env for local development.
+import logging
 import os
 import re
 import subprocess
@@ -6,17 +8,21 @@ import uuid
 
 import instaloader
 
+from errors import ServiceError
+
 from .common import (
     detect_content_type,
     ensure_download_dir,
-    ffmpeg_binary,
     find_downloaded_file,
     format_duration,
     format_views,
+    normalize_audio_bitrate,
     normalize_url,
+    require_ffmpeg,
     safe_filename,
 )
 
+logger = logging.getLogger('downly')
 
 # Instaloader sanitizes path separators in its target name, so downloads must
 # run from inside the job folder with a plain target. Serialize those jobs to
@@ -26,10 +32,10 @@ _DOWNLOAD_LOCK = threading.Lock()
 
 def shortcode_from(url):
     url = normalize_url(url)
-    match = re.search(r'/(?:reel|reels|p|tv)/([^/?#]+)', url)
+    match = re.search(r'/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)', url)
     if not match:
         raise ValueError('This does not look like an Instagram reel, post or video URL.')
-    return match.group(1).split('/')[0]
+    return match.group(1)
 
 
 def _loader():
@@ -47,7 +53,11 @@ def _loader():
         try:
             loader.login(username, password)
         except Exception as error:
-            raise RuntimeError(f'Instagram login failed: {error}') from error
+            logger.error('Instagram login failed: %s', type(error).__name__)
+            raise ServiceError(
+                'Instagram credentials were rejected. Check the configured account.',
+                f'Instagram login failed: {type(error).__name__}',
+            ) from error
     return loader
 
 
@@ -55,8 +65,27 @@ def _post(url):
     loader = _loader()
     try:
         return instaloader.Post.from_shortcode(loader.context, shortcode_from(url))
+    except ValueError:
+        raise
     except Exception as error:
-        raise RuntimeError(f'Instagram could not read this post: {error}') from error
+        logger.error('Instagram post lookup failed: %s', type(error).__name__)
+        raise ServiceError(
+            'This Instagram post is unavailable or private.',
+            f'Instagram post lookup failed: {type(error).__name__}: {error}',
+        ) from error
+
+
+def has_downloadable_video(post) -> bool:
+    """Detect video in single-video posts and in carousels with mixed media."""
+    if getattr(post, 'is_video', False):
+        return True
+    if getattr(post, 'typename', None) != 'GraphSidecar':
+        return False
+    try:
+        return any(node.is_video for node in post.get_sidecar_nodes())
+    except Exception as error:
+        logger.warning('Could not read carousel media: %s', type(error).__name__)
+        return False
 
 
 def get_info(url):
@@ -65,7 +94,7 @@ def get_info(url):
 
     caption = (post.caption or '').split('\n')[0].strip()
     title = caption or f'Instagram video by @{post.owner_username}'
-    has_video = bool(post.is_video)
+    has_video = has_downloadable_video(post)
 
     return {
         'id': post.shortcode,
@@ -92,8 +121,8 @@ def get_info(url):
 def download(url, file_format='mp4', quality=None, title=None):
     url = normalize_url(url)
     post = _post(url)
-    if not post.is_video:
-        raise RuntimeError('This Instagram post does not contain a video.')
+    if not has_downloadable_video(post):
+        raise ServiceError('This Instagram post does not contain a video.')
 
     job_id = uuid.uuid4().hex
     folder = os.path.join(ensure_download_dir(), job_id)
@@ -104,28 +133,36 @@ def download(url, file_format='mp4', quality=None, title=None):
         try:
             os.chdir(folder)
             _loader().download_post(post, target=job_id)
+        except ServiceError:
+            raise
         except Exception as error:
-            raise RuntimeError(f'Instagram download failed: {error}') from error
+            logger.exception('Instagram download failed')
+            raise ServiceError(
+                'The Instagram download failed. Try again later.',
+                f'Instaloader download error: {error}',
+            ) from error
         finally:
             os.chdir(previous_directory)
 
     source = find_downloaded_file(folder, 'mp4')
 
     if file_format == 'mp3':
-        ffmpeg = ffmpeg_binary()
-        if not ffmpeg:
-            raise RuntimeError('MP3 conversion needs FFmpeg, which was not found on this system.')
+        ffmpeg = require_ffmpeg()
         audio_path = os.path.join(folder, 'audio.mp3')
-        bitrate = re.search(r'(\d{2,4})', quality or '')
+        bitrate = normalize_audio_bitrate(quality)
         command = [
             ffmpeg, '-y', '-i', source, '-vn', '-acodec', 'libmp3lame',
-            '-q:a', '2' if not bitrate else str(max(0, 9 - round(int(bitrate.group(1)) / 40))),
+            '-b:a', f'{bitrate}k',
             audio_path,
         ]
         try:
             subprocess.run(command, check=True, capture_output=True, text=True)
         except (subprocess.CalledProcessError, OSError) as error:
-            raise RuntimeError(f'Could not extract MP3 audio: {error}') from error
+            logger.exception('Instagram MP3 conversion failed')
+            raise ServiceError(
+                'MP3 conversion failed for this video.',
+                f'FFmpeg error: {error}',
+            ) from error
         source = audio_path
         extension = 'mp3'
     else:

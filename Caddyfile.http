@@ -1,0 +1,13 @@
+# Local/HTTP deployment. For production HTTPS, switch CADDYFILE to
+# ./Caddyfile.https and set DOMAIN + ACME_EMAIL in .env.
+:80 {
+    encode zstd gzip
+
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy strict-origin-when-cross-origin
+        X-Frame-Options DENY
+    }
+
+    reverse_proxy frontend:80
+}
