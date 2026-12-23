@@ -157,7 +157,7 @@ async function requestSaveLocation(payload) {
   }
 }
 
-async function writeResponseToDisk(handle, response, onProgress) {
+async function writeResponseToDisk(handle, response, onProgress, signal) {
   const writable = await handle.createWritable();
   const total = Number(response.headers.get('content-length') || 0);
   let received = 0;
@@ -166,6 +166,7 @@ async function writeResponseToDisk(handle, response, onProgress) {
     if (response.body?.getReader) {
       const reader = response.body.getReader();
       for (;;) {
+        if (signal?.aborted) throw cancelledError();
         const { done, value } = await reader.read();
         if (done) break;
         await writable.write(value);
@@ -174,12 +175,14 @@ async function writeResponseToDisk(handle, response, onProgress) {
       }
     } else {
       const buffer = await response.arrayBuffer();
+      if (signal?.aborted) throw cancelledError();
       await writable.write(buffer);
       received = buffer.byteLength;
     }
     await writable.close();
   } catch (error) {
     try { await writable.abort?.(); } catch { /* ignore cleanup failure */ }
+    if (signal?.aborted || error?.name === 'AbortError') throw cancelledError();
     throw error;
   }
 
@@ -195,31 +198,44 @@ function openDirectDownload(url, fileName) {
   anchor.remove();
 }
 
-async function createServerDownload(payload) {
+async function createServerDownload(payload, signal) {
   const response = await fetch(`${BASE_URL}/downloads`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    signal,
   });
   return parseResponse(response);
 }
 
-async function httpDownload(payload, onProgress) {
+async function httpDownload(payload, onProgress, signal) {
   const saveLocation = canSaveToDisk() ? await requestSaveLocation(payload) : null;
   onProgress?.(5);
 
   // The server downloads and prepares the file, then returns a short-lived URL.
-  const created = await createServerDownload(payload);
+  let created;
+  try {
+    created = await createServerDownload(payload, signal);
+  } catch (error) {
+    if (signal?.aborted || error?.name === 'AbortError') throw cancelledError();
+    throw error;
+  }
   const downloadUrl = new URL(created.downloadUrl, `${BASE_URL}/`).toString();
   const fileName = created.fileName || suggestedFileName(payload);
 
   if (saveLocation) {
-    const response = await fetch(downloadUrl);
+    let response;
+    try {
+      response = await fetch(downloadUrl, { signal });
+    } catch (error) {
+      if (signal?.aborted || error?.name === 'AbortError') throw cancelledError();
+      throw error;
+    }
     if (!response.ok) {
       const data = await response.json().catch(() => null);
       throw new Error(errorMessage(data, response.status));
     }
-    await writeResponseToDisk(saveLocation.handle, response, onProgress);
+    await writeResponseToDisk(saveLocation.handle, response, onProgress, signal);
   } else {
     // Native browser download: no in-memory Blob.
     openDirectDownload(downloadUrl, fileName);
@@ -249,8 +265,9 @@ export async function getVideoInfo(url, { signal } = {}) {
 /**
  * @param {object} payload  { url, videoId, title, format, quality, size }
  * @param {(progress:number)=>void} onProgress
+ * @param {{ signal?: AbortSignal }} options
  */
-export async function downloadVideo(payload, onProgress) {
+export async function downloadVideo(payload, onProgress, { signal } = {}) {
   if (USE_MOCK) return simulateDownload(payload, onProgress);
-  return httpDownload(payload, onProgress);
+  return httpDownload(payload, onProgress, signal);
 }

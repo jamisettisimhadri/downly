@@ -293,12 +293,12 @@ def test_unsupported_media_and_format_errors(client, monkeypatch):
 
 # 8. Extraction failures (403, 429, sign-in, bot, timeout, private)
 @pytest.mark.parametrize(('detail', 'expected'), [
-    ('ERROR: HTTP Error 403: Forbidden', '403'),
+    ('ERROR: HTTP Error 403: Forbidden', 'temporarily restricted'),
     ('ERROR: HTTP Error 429: Too Many Requests', 'rate-limiting'),
-    ('ERROR: Sign in to confirm you\'re not a bot', 'bot'),
-    ('ERROR: Sign in to verify your age', 'sign-in'),
-    ('ERROR: connection timed out', 'respond in time'),
-    ('ERROR: Video unavailable', 'unavailable'),
+    ('ERROR: Sign in to confirm you\'re not a bot', 'temporarily restricted'),
+    ('ERROR: Sign in to verify your age', 'authentication'),
+    ('ERROR: connection timed out', 'Network connection failed.'),
+    ('ERROR: Video unavailable', 'This video is unavailable.'),
     ('ERROR: requested format is not available', 'format'),
 ])
 def test_youtube_extraction_failures_are_classified(client, monkeypatch, detail, expected):

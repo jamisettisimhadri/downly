@@ -38,7 +38,7 @@ export default function HomePage() {
     setSelectedOption, lookup, reset, clearPreview, changeFormat,
   } = useVideoLookup();
   const { addEntry, updateEntry } = useHistoryContext();
-  const { isDownloading, progress, startDownload } = useDownload({ addEntry, updateEntry });
+  const { isDownloading, progress, startDownload, cancelDownload } = useDownload({ addEntry, updateEntry });
 
   useEffect(() => {
     if (location.state?.url) {
@@ -207,6 +207,7 @@ export default function HomePage() {
               onReset={handleReset}
               isDownloading={isDownloading}
               progress={progress}
+              onCancel={cancelDownload}
             />
           </>
         )}

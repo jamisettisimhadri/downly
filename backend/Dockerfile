@@ -3,8 +3,10 @@ FROM python:3.13-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
+# FFmpeg merges video/audio and converts MP3; Node.js supplies the JavaScript
+# runtime yt-dlp needs for YouTube challenge solving (with yt-dlp-ejs).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends ffmpeg nodejs \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

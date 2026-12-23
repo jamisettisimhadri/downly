@@ -15,6 +15,8 @@ os.environ.setdefault('ENABLE_BACKGROUND_CLEANUP', 'false')
 os.environ.setdefault('METRICS_TOKEN', '')
 os.environ.setdefault('RATE_LIMIT_INFO_PER_MINUTE', '1000')
 os.environ.setdefault('RATE_LIMIT_DOWNLOADS_PER_MINUTE', '1000')
+os.environ.setdefault('YOUTUBE_REQUEST_DELAY', '0')
+os.environ.setdefault('YOUTUBE_RETRY_BACKOFF', '0')
 
 from fastapi.testclient import TestClient  # noqa: E402
 

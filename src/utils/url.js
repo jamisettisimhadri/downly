@@ -97,6 +97,7 @@ export function validateUrl(rawValue) {
   if (platform === PLATFORM.YOUTUBE) {
     hasId =
       (path === '/watch' && idPattern.test(parsed.searchParams.get('v') || '')) ||
+      (path === '/playlist' && idPattern.test(parsed.searchParams.get('list') || '')) ||
       /^\/(shorts|embed|live)\/[A-Za-z0-9_-]{3,128}$/.test(path) ||
       (['youtu.be', 'www.youtu.be'].includes(host) && idPattern.test(path.slice(1)));
   } else {

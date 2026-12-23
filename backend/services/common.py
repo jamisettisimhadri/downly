@@ -88,6 +88,11 @@ def _validate_media_path(platform, parsed, host):
     """Reject supported hosts that do not point at a media identifier."""
     path = parsed.path.rstrip('/')
     if platform == 'youtube':
+        if path == '/playlist':
+            values = parse_qs(parsed.query).get('list') or []
+            if not (values and MEDIA_ID_RE.fullmatch(values[0])):
+                raise ValueError('We could not find a playlist in that link.')
+            return
         candidate = ''
         if path == '/watch':
             values = parse_qs(parsed.query).get('v') or []

@@ -115,4 +115,33 @@ describe('HomePage', () => {
     await waitFor(() => expect(screen.getByText(/does not contain downloadable video/i)).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: /download now/i })).not.toBeInTheDocument();
   });
+
+  it('cancels an in-flight download when Cancel download is clicked', async () => {
+    getVideoInfo.mockResolvedValue(video);
+    let signal;
+    let rejectDownload;
+    downloadVideo.mockImplementation((_payload, _onProgress, options) => {
+      signal = options?.signal;
+      return new Promise((_resolve, reject) => { rejectDownload = reject; });
+    });
+    renderHomePage();
+
+    const input = screen.getByLabelText('Video URL');
+    await userEvent.type(input, URL_ONE);
+    await userEvent.click(screen.getByRole('button', { name: /^download/i }));
+    await waitFor(() => expect(screen.getByText('Loaded video')).toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole('button', { name: /download now/i }));
+    const cancelButton = await screen.findByRole('button', { name: /cancel download/i });
+    expect(signal.aborted).toBe(false);
+
+    await userEvent.click(cancelButton);
+    expect(signal.aborted).toBe(true);
+    const cancelled = new Error('Download cancelled.');
+    cancelled.name = 'DownloadCancelledError';
+    rejectDownload(cancelled);
+
+    await waitFor(() => expect(screen.getByText('Download cancelled')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /download now/i })).toBeEnabled();
+  });
 });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { downloadVideo } from '../services/api';
 import { useToast } from '../context/ToastContext';
 
@@ -6,6 +6,11 @@ export function useDownload({ addEntry, updateEntry }) {
   const toast = useToast();
   const [isDownloading, setIsDownloading] = useState(false);
   const [progress, setProgress] = useState(0);
+  const abortRef = useRef(null);
+
+  const cancelDownload = useCallback(() => {
+    abortRef.current?.abort();
+  }, []);
 
   const startDownload = async (video, format, option, mediaIndex = null) => {
     if (!video || !option || isDownloading) return false;
@@ -32,6 +37,8 @@ export function useDownload({ addEntry, updateEntry }) {
       size: '—',
     };
 
+    const controller = new AbortController();
+    abortRef.current = controller;
     setIsDownloading(true);
     setProgress(0);
     addEntry(entry);
@@ -48,6 +55,7 @@ export function useDownload({ addEntry, updateEntry }) {
           ...(mediaIndex !== null ? { mediaIndex } : {}),
         },
         setProgress,
+        { signal: controller.signal },
       );
       const savedToDisk = result.savedToDisk !== false;
       updateEntry(entry.id, { status: 'completed', size: result.size });
@@ -61,17 +69,18 @@ export function useDownload({ addEntry, updateEntry }) {
       return true;
     } catch (error) {
       updateEntry(entry.id, { status: 'failed' });
-      if (error?.name === 'DownloadCancelledError') {
+      if (error?.name === 'DownloadCancelledError' || error?.name === 'AbortError') {
         toast.info('Download cancelled', 'No file was saved.');
       } else {
         toast.error('Download failed', error.message || 'Please try again with another option.');
       }
       return false;
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       setIsDownloading(false);
       setProgress(0);
     }
   };
 
-  return { isDownloading, progress, startDownload };
+  return { isDownloading, progress, startDownload, cancelDownload };
 }

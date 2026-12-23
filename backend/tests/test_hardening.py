@@ -71,11 +71,12 @@ def test_youtube_bitrate_helper_normalizes_values():
 @pytest.mark.parametrize(
     ('detail', 'expected'),
     [
-        ('ERROR: [youtube] abc: This video is unavailable', 'unavailable'),
-        ('ERROR: [youtube] abc: Private video', 'unavailable'),
+        ('ERROR: [youtube] abc: This video is unavailable', 'This video is unavailable.'),
+        ('ERROR: [youtube] abc: Private video', 'This video requires authentication.'),
         ('ERROR: [youtube] abc: This video is DRM protected', 'DRM-protected'),
-        ('ERROR: [youtube] abc: Sign in to confirm you\'re not a bot', 'Configure browser cookies'),
-        ('ERROR: [youtube] abc: Video unavailable. This video is unavailable', 'unavailable'),
+        ('ERROR: [youtube] abc: Sign in to confirm you\'re not a bot',
+         'YouTube temporarily restricted downloads. Please try again later.'),
+        ('ERROR: [youtube] abc: Video unavailable. This video is unavailable', 'This video is unavailable.'),
     ],
 )
 def test_youtube_error_classification_gives_accurate_public_message(detail, expected):
@@ -99,9 +100,8 @@ def test_youtube_error_classification_fails_fast_for_unavailable(monkeypatch):
     assert len(calls) == 1
 
 
-def test_youtube_cookie_autodetection_and_proxy(monkeypatch, tmp_path):
+def test_youtube_cookies_are_explicit_only_and_proxy_is_supported(monkeypatch, tmp_path):
     monkeypatch.delenv('YOUTUBE_COOKIES_FILE', raising=False)
-    monkeypatch.delenv('YOUTUBE_COOKIES_FROM_BROWSER', raising=False)
     monkeypatch.setenv('YOUTUBE_PROXY', 'http://proxy.example:8080')
     cookie_dir = tmp_path / 'cookies'
     cookie_dir.mkdir()
@@ -109,13 +109,20 @@ def test_youtube_cookie_autodetection_and_proxy(monkeypatch, tmp_path):
     cookie_file.write_text('# Netscape HTTP Cookie File\n')
     backend_dir = tmp_path / 'backend'
     backend_dir.mkdir()
-
     monkeypatch.setattr(youtube_service, '__file__', str(backend_dir / 'services' / 'youtube_service.py'))
-    # Auto-detect ../cookies/youtube.txt relative to backend dir
+
+    # A cookies/youtube.txt file is NOT auto-detected.
     options = youtube_service._base_options(['web_embedded'])
-    assert options['cookiefile'] == str(cookie_file)
+    assert 'cookiefile' not in options
+    assert 'cookiesfrombrowser' not in options
     assert options['proxy'] == 'http://proxy.example:8080'
     assert options['extractor_args']['youtube']['player_client'] == ['web_embedded']
+
+    # Only an explicitly configured file is used.
+    monkeypatch.setenv('YOUTUBE_COOKIES_FILE', str(cookie_file))
+    options = youtube_service._base_options(['web_embedded'])
+    assert options['cookiefile'] == str(cookie_file)
+    assert 'cookiesfrombrowser' not in options
 
 
 def test_instagram_image_only_post_has_image_format_only(monkeypatch):

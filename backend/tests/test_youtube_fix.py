@@ -1,0 +1,399 @@
+"""Regression coverage for the YouTube backend verification fix.
+
+Offline tests replace yt-dlp with deterministic fakes. Live checks can be run
+explicitly with ``RUN_LIVE_YOUTUBE_TESTS=1 python -m pytest -q -m live``.
+"""
+
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
+import pytest
+
+from errors import ServiceError
+from services import common, youtube_service
+
+YOUTUBE_URL = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
+SHORTS_URL = 'https://www.youtube.com/shorts/J9OD_v3tduY'
+PLAYLIST_URL = 'https://www.youtube.com/playlist?list=PLrEnWoR732-BHrPp_Pm8_VleD68f9s14-'
+
+pytestmark = pytest.mark.filterwarnings('ignore::pytest.PytestUnhandledThreadExceptionWarning')
+
+
+class CountingYoutubeDL:
+    """Records options and raises configured errors per attempt."""
+
+    calls = []
+    errors = None
+    info = None
+    progress_events = None
+
+    def __init__(self, options):
+        self.options = options
+        CountingYoutubeDL.calls.append(options)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def extract_info(self, url, download=False):
+        assert download is False
+        index = len(CountingYoutubeDL.calls) - 1
+        errors = CountingYoutubeDL.errors or []
+        if index < len(errors) and errors[index] is not None:
+            raise errors[index]
+        return CountingYoutubeDL.info
+
+    def download(self, _urls):
+        for hook in self.options.get('progress_hooks', []):
+            for event in CountingYoutubeDL.progress_events or []:
+                hook(event)
+        outtmpl = self.options['outtmpl']
+        ext = 'mp3' if self.options.get('postprocessors') else 'mp4'
+        target = outtmpl.replace('%(id)s', 'testid').replace('%(ext)s', ext)
+        with open(target, 'wb') as handle:
+            handle.write(b'media')
+
+
+def _fake_ytdlp(monkeypatch, errors=None, info=None, progress_events=None):
+    CountingYoutubeDL.calls = []
+    CountingYoutubeDL.errors = errors or []
+    CountingYoutubeDL.info = info or {
+        'id': 'testid',
+        'title': 'Live public video',
+        'channel': 'Channel',
+        'duration': 19,
+        'view_count': 1000,
+        'upload_date': '20050423',
+        'thumbnail': 'https://example.com/thumb.jpg',
+        'width': 1920,
+        'height': 1080,
+        'formats': [
+            {'height': 1080, 'vcodec': 'avc1', 'width': 1920},
+            {'height': 720, 'vcodec': 'avc1', 'width': 1280},
+            {'height': 360, 'vcodec': 'avc1', 'width': 640},
+            {'vcodec': 'none', 'abr': 192.0},
+            {'vcodec': 'none', 'abr': 128.0},
+        ],
+    }
+    CountingYoutubeDL.progress_events = progress_events
+    monkeypatch.setattr(youtube_service.yt_dlp, 'YoutubeDL', CountingYoutubeDL)
+
+
+@pytest.mark.parametrize(
+    ('detail', 'expected'),
+    [
+        ("ERROR: Sign in to confirm you're not a bot",
+         'YouTube temporarily restricted downloads. Please try again later.'),
+        ('ERROR: HTTP Error 403: Forbidden',
+         'YouTube temporarily restricted downloads. Please try again later.'),
+        ('ERROR: HTTP Error 429: Too Many Requests',
+         'YouTube is rate-limiting this server right now. Wait a few minutes and try again.'),
+        ('ERROR: Sign in to verify your age', 'This video requires authentication.'),
+        ('ERROR: Private video', 'This video requires authentication.'),
+        ('ERROR: Video unavailable', 'This video is unavailable.'),
+        ('ERROR: requested format is not available',
+         'This YouTube video has no downloadable format in the requested quality. Try another quality or format.'),
+        ('ERROR: unable to resolve www.youtube.com', 'Network connection failed.'),
+        ('ERROR: connection timed out', 'Network connection failed.'),
+        ('YouTube download cancelled by client', 'Download cancelled.'),
+    ],
+)
+def test_error_classification_returns_safe_public_messages(detail, expected):
+    error = youtube_service._classify_error(detail)
+    assert error.public_message == expected
+    if detail != 'YouTube download cancelled by client':
+        assert detail not in error.public_message
+    assert '/app/' not in error.public_message
+    assert 'cookie' not in error.public_message.lower()
+
+
+def test_base_options_use_supported_clients_and_js_runtimes(monkeypatch, tmp_path):
+    monkeypatch.delenv('YOUTUBE_COOKIES_FILE', raising=False)
+    monkeypatch.setenv('YOUTUBE_JS_RUNTIMES', 'node')
+    monkeypatch.setenv('YOUTUBE_REQUEST_DELAY', '1.0')
+    monkeypatch.setenv('YOUTUBE_MAX_CONCURRENT_DOWNLOADS', '2')
+    monkeypatch.setenv('YOUTUBE_MAX_RETRIES', '2')
+
+    options = youtube_service._base_options(['web_embedded', 'mweb'], playlist=True)
+
+    assert options['extractor_args']['youtube']['player_client'] == ['web_embedded', 'mweb']
+    assert options['js_runtimes'] == {'node': {}}
+    assert options['noplaylist'] is False
+    assert options['playlistend'] == 1
+    assert options['retries'] == 2
+    assert options['extractor_retries'] == 0
+    assert 'cookiefile' not in options
+    assert 'cookiesfrombrowser' not in options
+
+    cookie_file = tmp_path / 'youtube.txt'
+    cookie_file.write_text('# Netscape HTTP Cookie File\n')
+    monkeypatch.setenv('YOUTUBE_COOKIES_FILE', str(cookie_file))
+    assert youtube_service._base_options()['cookiefile'] == str(cookie_file)
+
+
+def test_bot_verification_retries_once_then_stops(monkeypatch):
+    bot_error = RuntimeError("ERROR: [youtube] abc: Sign in to confirm you're not a bot")
+    _fake_ytdlp(monkeypatch, errors=[bot_error, bot_error, bot_error])
+
+    with pytest.raises(ServiceError, match='temporarily restricted'):
+        youtube_service.get_info(YOUTUBE_URL)
+
+    assert len(CountingYoutubeDL.calls) == 2
+
+
+def test_http_429_retries_are_bounded(monkeypatch):
+    rate_error = RuntimeError('ERROR: HTTP Error 429: Too Many Requests')
+    _fake_ytdlp(monkeypatch, errors=[rate_error, rate_error, rate_error, rate_error])
+    monkeypatch.setenv('YOUTUBE_MAX_RETRIES', '2')
+    monkeypatch.setenv('YOUTUBE_RETRY_BACKOFF', '0')
+
+    with pytest.raises(ServiceError, match='rate-limiting'):
+        youtube_service.get_info(YOUTUBE_URL)
+
+    assert len(CountingYoutubeDL.calls) == 3
+
+
+def test_unavailable_video_fails_fast_without_retry(monkeypatch):
+    _fake_ytdlp(monkeypatch, errors=[RuntimeError('ERROR: Video unavailable')])
+
+    with pytest.raises(ServiceError, match='This video is unavailable.'):
+        youtube_service.get_info(YOUTUBE_URL)
+
+    assert len(CountingYoutubeDL.calls) == 1
+
+
+def test_cancellation_stops_before_and_during_download(monkeypatch, tmp_path):
+    monkeypatch.setattr(common, 'DOWNLOAD_DIR', str(tmp_path))
+    cancel_event = threading.Event()
+    cancel_event.set()
+
+    with pytest.raises(ServiceError, match='Download cancelled'):
+        youtube_service.get_info(YOUTUBE_URL, cancel_event=cancel_event)
+    with pytest.raises(ServiceError, match='Download cancelled'):
+        youtube_service.download(YOUTUBE_URL, cancel_event=cancel_event)
+    assert list(tmp_path.iterdir()) == []
+
+    cancel_event.clear()
+    _fake_ytdlp(
+        monkeypatch,
+        progress_events=[
+            {'status': 'downloading', 'downloaded_bytes': 10, 'total_bytes': 100},
+            {'status': 'downloading', 'downloaded_bytes': 100, 'total_bytes': 100},
+        ],
+    )
+    progress = []
+
+    def cancel_at_half(percent):
+        progress.append(percent)
+        if percent >= 50:
+            cancel_event.set()
+
+    with pytest.raises(ServiceError, match='Download cancelled'):
+        youtube_service.download(
+            YOUTUBE_URL,
+            progress_hook=cancel_at_half,
+            cancel_event=cancel_event,
+        )
+
+    assert progress == [10, 95]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_download_progress_reports_through_ytdlp_hook(monkeypatch, tmp_path):
+    monkeypatch.setattr(common, 'DOWNLOAD_DIR', str(tmp_path))
+    monkeypatch.setattr(youtube_service, 'ffmpeg_binary', lambda: '/usr/bin/ffmpeg')
+    _fake_ytdlp(
+        monkeypatch,
+        progress_events=[
+            {'status': 'downloading', 'downloaded_bytes': 25, 'total_bytes': 100},
+            {'status': 'downloading', 'downloaded_bytes': 75, 'total_bytes': 100},
+            {'status': 'postprocessing'},
+            {'status': 'finished'},
+        ],
+    )
+    progress = []
+    path = youtube_service.download(
+        YOUTUBE_URL,
+        file_format='mp4',
+        quality='720p',
+        title='Sample',
+        progress_hook=progress.append,
+    )
+
+    assert progress == [25, 75, 97, 99]
+    assert os.path.isfile(path)
+    options = CountingYoutubeDL.calls[-1]
+    assert options['format'].startswith('bestvideo[height<=720]+bestaudio')
+    assert options['merge_output_format'] == 'mp4'
+    assert options['progress_hooks']
+
+
+@pytest.mark.parametrize(
+    ('file_format', 'quality', 'expected_fragment'),
+    [
+        ('mp4', '360p', 'bestvideo[height<=360]+bestaudio'),
+        ('mp4', '1080p', 'bestvideo[height<=1080]+bestaudio'),
+        ('mp3', '192 kbps', 'bestaudio/best'),
+    ],
+)
+def test_quality_and_audio_bitrate_selection(monkeypatch, tmp_path, file_format, quality, expected_fragment):
+    monkeypatch.setattr(common, 'DOWNLOAD_DIR', str(tmp_path))
+    monkeypatch.setattr(youtube_service, 'ffmpeg_binary', lambda: '/usr/bin/ffmpeg')
+    monkeypatch.setattr(youtube_service, 'require_ffmpeg', lambda: '/usr/bin/ffmpeg')
+    _fake_ytdlp(monkeypatch)
+
+    path = youtube_service.download(YOUTUBE_URL, file_format=file_format, quality=quality, title='Clip')
+
+    options = CountingYoutubeDL.calls[-1]
+    assert expected_fragment in options['format']
+    if file_format == 'mp3':
+        assert options['postprocessors'][0]['preferredquality'] == '192'
+        assert path.endswith('Clip.mp3')
+    else:
+        assert path.endswith('Clip.mp4')
+
+
+def test_playlist_url_exposes_first_public_item_and_downloads_single_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(common, 'DOWNLOAD_DIR', str(tmp_path))
+    monkeypatch.setattr(youtube_service, 'ffmpeg_binary', lambda: '/usr/bin/ffmpeg')
+    entry = CountingYoutubeDL.info
+    playlist = {'_type': 'playlist', 'title': 'Public playlist', 'entries': [entry]}
+    _fake_ytdlp(monkeypatch)
+    CountingYoutubeDL.info = playlist
+
+    info = youtube_service.get_info(PLAYLIST_URL)
+    assert info['title'] == entry['title']
+    assert info['qualities'][0]['label'] == '1080p'
+    assert CountingYoutubeDL.calls[-1]['noplaylist'] is False
+    assert CountingYoutubeDL.calls[-1]['playlistend'] == 1
+
+    path = youtube_service.download(PLAYLIST_URL, title='Playlist first')
+    assert os.path.isfile(path)
+    assert CountingYoutubeDL.calls[-1]['noplaylist'] is False
+
+
+def test_shorts_and_invalid_url_contract(monkeypatch):
+    _fake_ytdlp(monkeypatch)
+    assert youtube_service.get_info(SHORTS_URL)['type'] == 'YouTube Shorts'
+    with pytest.raises(ValueError, match='playlist'):
+        common.normalize_url('https://www.youtube.com/playlist?list=invalid!')
+    with pytest.raises(ValueError, match='supported'):
+        common.normalize_url('https://evil-youtube.com/watch?v=abc123')
+
+
+def test_concurrent_downloads_respect_limit_and_are_isolated(monkeypatch, tmp_path):
+    monkeypatch.setattr(common, 'DOWNLOAD_DIR', str(tmp_path))
+    monkeypatch.setattr(youtube_service, 'ffmpeg_binary', lambda: None)
+    monkeypatch.setenv('YOUTUBE_MAX_CONCURRENT_DOWNLOADS', '2')
+    monkeypatch.setenv('YOUTUBE_REQUEST_DELAY', '0')
+
+    active = {'now': 0, 'max': 0}
+    lock = threading.Lock()
+
+    def fake_download(instance, urls):
+        with lock:
+            active['now'] += 1
+            active['max'] = max(active['max'], active['now'])
+        try:
+            time.sleep(0.02)
+            original_download(instance, urls)
+        finally:
+            with lock:
+                active['now'] -= 1
+
+    _fake_ytdlp(monkeypatch)
+    original_download = CountingYoutubeDL.download
+    monkeypatch.setattr(CountingYoutubeDL, 'download', fake_download)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        paths = list(pool.map(
+            lambda _index: youtube_service.download(YOUTUBE_URL, title='Concurrent'),
+            range(6),
+        ))
+
+    assert len(paths) == 6
+    assert len(set(paths)) == 6
+    assert active['max'] <= 2
+    assert all(os.path.isfile(path) for path in paths)
+
+
+def test_api_download_passes_progress_and_cancel_hooks_via_context(client, monkeypatch):
+    seen = {}
+
+    def fake_download(_url, file_format='mp4', quality=None, title=None):
+        progress_hook, cancel_event = youtube_service._request_hooks()
+        seen['progress_hook'] = progress_hook
+        seen['cancel_event'] = cancel_event
+        seen['cancelled_during_work'] = cancel_event.is_set() if cancel_event else None
+        progress_hook(50)
+        path = os.path.join(common.DOWNLOAD_DIR, 'context-test.mp4')
+        with open(path, 'wb') as handle:
+            handle.write(b'media')
+        return path
+
+    monkeypatch.setattr(youtube_service, 'download', fake_download)
+
+    response = client.post('/api/downloads', json={'url': YOUTUBE_URL, 'format': 'mp4'})
+
+    assert response.status_code == 200
+    assert callable(seen['progress_hook'])
+    assert seen['cancel_event'] is not None
+    assert seen['cancelled_during_work'] is False
+    assert seen['cancel_event'].is_set()
+
+
+def test_api_classifies_youtube_429_bot_and_invalid_url(client, monkeypatch):
+    monkeypatch.setattr(
+        youtube_service,
+        '_extract',
+        lambda _url, **_kwargs: (_ for _ in ()).throw(
+            youtube_service._classify_error('ERROR: HTTP Error 429: Too Many Requests')
+        ),
+    )
+    rate = client.get('/api/videos/info', params={'url': YOUTUBE_URL})
+    assert rate.status_code == 502
+    assert 'rate-limiting' in rate.json()['detail']
+
+    monkeypatch.setattr(
+        youtube_service,
+        '_extract',
+        lambda _url, **_kwargs: (_ for _ in ()).throw(
+            youtube_service._classify_error("ERROR: Sign in to confirm you're not a bot")
+        ),
+    )
+    bot = client.post('/api/downloads', json={'url': YOUTUBE_URL, 'format': 'mp4'})
+    assert bot.status_code == 502
+    assert bot.json()['detail'] == 'YouTube temporarily restricted downloads. Please try again later.'
+
+    invalid = client.get('/api/videos/info', params={'url': 'https://youtube.com/'})
+    assert invalid.status_code == 400
+
+
+@pytest.mark.live
+@pytest.mark.skipif(os.getenv('RUN_LIVE_YOUTUBE_TESTS') != '1', reason='requires live YouTube access')
+def test_live_public_youtube_video_shorts_audio_and_qualities(tmp_path, monkeypatch):
+    """Real extraction/download check; never guaranteed on restricted server IPs."""
+    monkeypatch.setattr(common, 'DOWNLOAD_DIR', str(tmp_path))
+    monkeypatch.setenv('YOUTUBE_REQUEST_DELAY', '1.0')
+    monkeypatch.setenv('YOUTUBE_RETRY_BACKOFF', '2.0')
+
+    info = youtube_service.get_info(YOUTUBE_URL)
+    assert info['title'] == 'Me at the zoo'
+    assert info['qualities']
+    assert info['audioBitrates']
+
+    short = youtube_service.get_info(SHORTS_URL)
+    assert short['type'] == 'YouTube Shorts'
+    assert short['durationSeconds'] <= 60
+
+    quality = info['qualities'][0]['label']
+    video = youtube_service.download(YOUTUBE_URL, 'mp4', quality, 'Me at the zoo')
+    assert os.path.getsize(video) > 0
+
+    audio = youtube_service.download(YOUTUBE_URL, 'mp3', '128 kbps', 'Me at the zoo')
+    assert os.path.getsize(audio) > 0

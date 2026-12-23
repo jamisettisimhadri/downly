@@ -1,6 +1,8 @@
+import asyncio
 import config  # noqa: F401  Loads backend/.env before any settings are read.
 import logging
 import os
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -154,6 +156,19 @@ def _public_error(error: Exception, action: str) -> HTTPException:
     )
 
 
+def _progress_logger():
+    """Log coarse download milestones without exposing paths or internals."""
+    last = {'milestone': 0}
+
+    def hook(percent):
+        milestone = (int(percent) // 25) * 25
+        if milestone > last['milestone']:
+            last['milestone'] = milestone
+            logger.info('youtube_download_progress percent=%s', milestone)
+
+    return hook
+
+
 def _prepare_download(url, file_format, quality, title, media_index=None):
     file_format = (file_format or 'mp4').lower()
     if file_format not in ('mp4', 'mp3', 'jpg'):
@@ -265,15 +280,37 @@ def video_info(url: str):
         raise _public_error(error, 'video info lookup') from error
 
 
+async def _watch_client_disconnect(http_request: Request, cancel_event: threading.Event):
+    while not cancel_event.is_set():
+        try:
+            if await http_request.is_disconnected():
+                cancel_event.set()
+                return
+        except RuntimeError:
+            return
+        await asyncio.sleep(0.2)
+
+
 @app.post('/api/downloads', dependencies=[Depends(limit_download)])
-def create_download(request: DownloadRequest):
-    token_entry = _prepare_download(
-        request.url,
-        request.format,
-        request.quality,
-        request.title,
-        media_index=request.mediaIndex,
-    )
+async def create_download(request: DownloadRequest, http_request: Request):
+    cancel_event = threading.Event()
+    watcher = asyncio.create_task(_watch_client_disconnect(http_request, cancel_event))
+    try:
+        with youtube_service.request_context(
+            progress_hook=_progress_logger(),
+            cancel_event=cancel_event,
+        ):
+            token_entry = await asyncio.to_thread(
+                _prepare_download,
+                request.url,
+                request.format,
+                request.quality,
+                request.title,
+                media_index=request.mediaIndex,
+            )
+    finally:
+        cancel_event.set()
+        await watcher
     download_id = token_entry['token']
     return {
         'downloadId': download_id,
@@ -306,5 +343,6 @@ def download_video_direct(
     mediaIndex: int | None = Query(default=None, ge=0, le=MAX_MEDIA_ITEMS - 1),
 ):
     """Legacy direct link: downloads and streams immediately."""
-    token_entry = _prepare_download(url, format, quality, title, media_index=mediaIndex)
+    with youtube_service.request_context(progress_hook=_progress_logger()):
+        token_entry = _prepare_download(url, format, quality, title, media_index=mediaIndex)
     return _file_response_for_path(token_entry['path'], token_entry['fileName'], token_entry['mediaType'])

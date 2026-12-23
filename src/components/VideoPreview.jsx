@@ -45,6 +45,7 @@ export default function VideoPreview({
   onOptionChange,
   onDownload,
   onReset,
+  onCancel,
   isDownloading,
   progress,
 }) {
@@ -188,9 +189,18 @@ export default function VideoPreview({
               })}
             </div>
             {isDownloading && (
-              <div className="progress-track" aria-label={`Download progress ${progress}%`}>
-                <span style={{ width: `${progress}%` }} />
-              </div>
+              <>
+                <div className="progress-track" aria-label={`Download progress ${progress}%`}>
+                  <span style={{ width: `${progress}%` }} />
+                </div>
+                <button
+                  type="button"
+                  className="link-button preview-card__reset"
+                  onClick={onCancel}
+                >
+                  Cancel download
+                </button>
+              </>
             )}
           </>
         ) : (
@@ -270,9 +280,18 @@ export default function VideoPreview({
             </div>
 
             {isDownloading && (
-              <div className="progress-track" aria-label={`Download progress ${progress}%`}>
-                <span style={{ width: `${progress}%` }} />
-              </div>
+              <>
+                <div className="progress-track" aria-label={`Download progress ${progress}%`}>
+                  <span style={{ width: `${progress}%` }} />
+                </div>
+                <button
+                  type="button"
+                  className="link-button preview-card__reset"
+                  onClick={onCancel}
+                >
+                  Cancel download
+                </button>
+              </>
             )}
           </>
         )}

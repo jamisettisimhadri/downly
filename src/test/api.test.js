@@ -198,4 +198,21 @@ describe('api service contract', () => {
     });
     expect(fetchMock.mock.calls[0][1].body).not.toContain('videoId');
   });
+
+  it('passes an AbortSignal to fetch and maps cancellation to DownloadCancelledError', async () => {
+    const abortError = new Error('The operation was aborted');
+    abortError.name = 'AbortError';
+    const fetchMock = vi.fn().mockRejectedValue(abortError);
+    vi.stubGlobal('fetch', fetchMock);
+    delete window.showSaveFilePicker;
+    const controller = new AbortController();
+
+    await expect(downloadVideo(
+      { url: YOUTUBE_URL, title: 'Clip', format: 'mp4', quality: '720p' },
+      vi.fn(),
+      { signal: controller.signal },
+    )).rejects.toMatchObject({ name: 'DownloadCancelledError', message: 'Download cancelled.' });
+
+    expect(fetchMock.mock.calls[0][1].signal).toBe(controller.signal);
+  });
 });
