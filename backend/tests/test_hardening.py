@@ -75,7 +75,7 @@ def test_youtube_bitrate_helper_normalizes_values():
         ('ERROR: [youtube] abc: Private video', 'This video requires authentication.'),
         ('ERROR: [youtube] abc: This video is DRM protected', 'DRM-protected'),
         ('ERROR: [youtube] abc: Sign in to confirm you\'re not a bot',
-         'YouTube temporarily restricted downloads. Please try again later.'),
+         'YouTube temporarily restricted downloads from this server (bot verification). Please try again later.'),
         ('ERROR: [youtube] abc: Video unavailable. This video is unavailable', 'This video is unavailable.'),
     ],
 )

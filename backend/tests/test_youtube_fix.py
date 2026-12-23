@@ -88,9 +88,9 @@ def _fake_ytdlp(monkeypatch, errors=None, info=None, progress_events=None):
     ('detail', 'expected'),
     [
         ("ERROR: Sign in to confirm you're not a bot",
-         'YouTube temporarily restricted downloads. Please try again later.'),
+         'YouTube temporarily restricted downloads from this server (bot verification). Please try again later.'),
         ('ERROR: HTTP Error 403: Forbidden',
-         'YouTube temporarily restricted downloads. Please try again later.'),
+         'YouTube temporarily restricted downloads from this server (bot verification). Please try again later.'),
         ('ERROR: HTTP Error 429: Too Many Requests',
          'YouTube is rate-limiting this server right now. Wait a few minutes and try again.'),
         ('ERROR: Sign in to verify your age', 'This video requires authentication.'),
@@ -368,10 +368,135 @@ def test_api_classifies_youtube_429_bot_and_invalid_url(client, monkeypatch):
     )
     bot = client.post('/api/downloads', json={'url': YOUTUBE_URL, 'format': 'mp4'})
     assert bot.status_code == 502
-    assert bot.json()['detail'] == 'YouTube temporarily restricted downloads. Please try again later.'
+    assert bot.json()['detail'] == (
+        'YouTube temporarily restricted downloads from this server (bot verification). Please try again later.'
+    )
 
     invalid = client.get('/api/videos/info', params={'url': 'https://youtube.com/'})
     assert invalid.status_code == 400
+
+
+def test_safe_log_text_redacts_credentials_cookies_tokens_and_paths():
+    raw = (
+        'proxy=http://alice:secretpass@proxy.example:8080 '
+        'Cookie: session=supersecret123\n'
+        'Authorization: Bearer mytoken456\n'
+        'po_token=AbC._%12345 '
+        'file=C:\\Users\\simha\\cookies\\youtube.txt '
+        '/app/cookies/youtube.txt'
+    )
+    safe = youtube_service._safe_log_text(raw)
+
+    assert 'secretpass' not in safe
+    assert 'supersecret123' not in safe
+    assert 'mytoken456' not in safe
+    assert 'AbC._%12345' not in safe
+    assert 'C:\\Users\\simha' not in safe
+    assert '/app/cookies' not in safe
+    assert '***@' in safe
+    assert 'Cookie=***' in safe
+    assert 'po_token=***' in safe
+    assert '<redacted-path>' in safe
+    assert '\n' not in safe
+
+
+def test_diagnostic_helpers_extract_status_extractor_and_reason():
+    captured = 'ERROR: [youtube] abc: HTTP Error 403: Forbidden\nWARNING: [youtube] challenge'
+
+    assert youtube_service._http_status_from('unknown', captured) == '403'
+    assert youtube_service._extractor_from(captured) == 'youtube'
+    assert youtube_service._extractor_from('plain error') == 'unknown'
+    assert youtube_service._failure_reason('ERROR: HTTP Error 429', '429') == 'http_429'
+    assert youtube_service._failure_reason(captured, '403', bot_attempts=1) == 'bot_verification_or_403'
+    assert youtube_service._failure_reason(captured, '403', bot_attempts=2) == 'server_ip_blocked'
+    assert youtube_service._failure_reason('ERROR: Requested format is not available') == 'unsupported_format'
+    assert youtube_service._failure_reason(
+        'ERROR: No video formats found!', js_runtime_available=False
+    ) == 'missing_js_runtime'
+    assert youtube_service._failure_reason('YouTube download cancelled by client') == 'cancelled'
+
+
+def test_capturing_logger_keeps_most_recent_bounded_lines():
+    capture = youtube_service._CapturingLogger(limit=5)
+    for index in range(10):
+        capture.error(f'ERROR: line {index}')
+
+    assert len(capture.lines) == 5
+    assert capture.lines[0][1] == 'ERROR: line 5'
+
+
+def test_js_runtime_available_requires_supported_version(monkeypatch):
+    monkeypatch.setenv('YOUTUBE_JS_RUNTIMES', 'node')
+    youtube_service._JS_RUNTIME_CACHE.clear()
+    monkeypatch.setattr(youtube_service.shutil, 'which', lambda _name: '/usr/bin/node')
+
+    def fake_run(_cmd, **_kwargs):
+        return SimpleNamespace(stdout='v20.19.2\n', stderr='')
+
+    monkeypatch.setattr('subprocess.run', fake_run)
+    assert youtube_service._js_runtime_available() is False
+
+    monkeypatch.setattr('subprocess.run', lambda *_a, **_k: SimpleNamespace(stdout='v24.24.0\n', stderr=''))
+    youtube_service._JS_RUNTIME_CACHE.clear()
+    assert youtube_service._js_runtime_available() is True
+
+
+def test_missing_js_runtime_classification_is_explicit():
+    error = youtube_service._classify_error(
+        'ERROR: [youtube] abc: No video formats found!', js_runtime_available=False
+    )
+    assert 'from this server' in error.public_message
+    assert 'JavaScript runtime' in error.internal_message
+
+
+def test_extract_failure_logs_safe_structured_diagnostics(caplog, monkeypatch):
+    caplog.set_level('DEBUG', logger='downly')
+    monkeypatch.setenv('YOUTUBE_RETRY_BACKOFF', '0')
+    monkeypatch.setenv('YOUTUBE_REQUEST_DELAY', '0')
+    secret = 'Cookie: session=topsecret999'
+    failing = RuntimeError(
+        "ERROR: [youtube] abc: Sign in to confirm you're not a bot "
+        'http://user:pass@proxy.example:8080 ' + secret
+    )
+    _fake_ytdlp(monkeypatch, errors=[failing, failing, failing])
+
+    with pytest.raises(ServiceError, match='bot verification'):
+        youtube_service.get_info(YOUTUBE_URL)
+
+    messages = '\n'.join(record.getMessage() for record in caplog.records)
+    assert 'youtube_extract_attempt_failed' in messages
+    assert 'youtube_extract_failed' in messages
+    assert 'http_status=403' in messages or 'extractor=youtube' in messages
+    assert 'reason=server_ip_blocked' in messages
+    assert 'server_ip_blocked=True' in messages
+    assert 'topsecret999' not in messages
+    assert 'pass@proxy.example' not in messages
+    assert 'Traceback' not in messages
+
+
+def test_download_failure_logs_safe_structured_diagnostics(caplog, monkeypatch, tmp_path):
+    caplog.set_level('DEBUG', logger='downly')
+    monkeypatch.setattr(common, 'DOWNLOAD_DIR', str(tmp_path))
+    monkeypatch.setattr(youtube_service, 'ffmpeg_binary', lambda: '/usr/bin/ffmpeg')
+    monkeypatch.setenv('YOUTUBE_REQUEST_DELAY', '0')
+    _fake_ytdlp(monkeypatch)
+
+    def failing_download(_instance, _urls):
+        raise RuntimeError('ERROR: [youtube] abc: HTTP Error 429: Too Many Requests token=secretvalue42')
+
+    monkeypatch.setattr(CountingYoutubeDL, 'download', failing_download)
+
+    with pytest.raises(ServiceError, match='rate-limiting'):
+        youtube_service.download(YOUTUBE_URL, title='Sample')
+
+    messages = '\n'.join(record.getMessage() for record in caplog.records)
+    assert 'youtube_download_failed' in messages
+    assert 'http_status=429' in messages
+    assert 'extractor=youtube' in messages
+    assert 'reason=http_429' in messages
+    assert 'secretvalue42' not in messages
+    assert 'Traceback' not in messages
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.live

@@ -1,3 +1,6 @@
+# yt-dlp 2026.12.x challenge solvers need Node.js >=22; Debian trixie's apt
+# package is 20.x and is rejected as unsupported.
+FROM node:24-trixie-slim AS nodejs
 FROM python:3.13-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -6,8 +9,9 @@ ENV PYTHONUNBUFFERED=1 \
 # FFmpeg merges video/audio and converts MP3; Node.js supplies the JavaScript
 # runtime yt-dlp needs for YouTube challenge solving (with yt-dlp-ejs).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg nodejs \
+    && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
+COPY --from=nodejs /usr/local/bin/node /usr/local/bin/node
 
 WORKDIR /app
 

@@ -86,7 +86,9 @@ _NETWORK_MARKERS = (
 )
 _UNSUPPORTED_FORMAT_MARKERS = (
     'requested format is not available',
+    'format not available',
     'unsupported format',
+    'no supported formats found',
     'no video formats found',
     'no audio formats found',
 )
@@ -115,6 +117,117 @@ def request_context(progress_hook=None, cancel_event=None):
 
 def _request_hooks():
     return _REQUEST_HOOKS.get()
+
+
+# Sanitization for server logs: never emit credentials, cookies, tokens or local paths.
+_CREDENTIAL_URL_RE = re.compile(r'([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@')
+_SECRET_HEADER_RE = re.compile(
+    r'(?i)\b(cookie|set-cookie|authorization|proxy-authorization)\s*[:=]\s*[^\r\n]+'
+)
+_SECRET_QUERY_RE = re.compile(
+    r'(?i)\b(access_token|api_key|visitor_data|po_token|sig|token)=[A-Za-z0-9._~%+-]+'
+)
+_LOCAL_PATH_RE = re.compile(
+    r'(?:\b[A-Za-z]:\\|(?<!\w)/(?:app|home|Users|srv|var|tmp)/)[^\s"\']+'
+)
+_HTTP_STATUS_RE = re.compile(r'(?i)\bHTTP(?: Error| status|:)?\s+(\d{3})\b')
+_EXTRACTOR_RE = re.compile(r'\[((?:youtube|youtu\.be|generic)(?::[a-z_]+)?)\]', re.I)
+
+# yt-dlp 2026.12.x challenge solvers require these minimum JS runtime versions.
+_JS_RUNTIME_MIN_VERSIONS = {
+    'deno': (2, 3, 0),
+    'node': (22, 0, 0),
+    'bun': (1, 2, 11),
+}
+_JS_RUNTIME_CACHE = {}
+_JS_RUNTIME_WARNED = False
+
+
+class _CapturingLogger:
+    """Collect yt-dlp's own diagnostics in memory instead of raw stderr.
+
+    yt-dlp writes HTTP errors, extractor warnings and challenge details through
+    this logger, so we can record status/reason safely in structured app logs.
+    """
+
+    def __init__(self, limit=40):
+        self.lines = []
+        self.limit = limit
+
+    def _add(self, level, message):
+        text = str(message).strip()
+        if text:
+            self.lines.append((level, text))
+            if len(self.lines) > self.limit:
+                del self.lines[:-self.limit]
+
+    def debug(self, message):
+        self._add('debug', message)
+
+    def info(self, message):
+        self._add('info', message)
+
+    def warning(self, message):
+        self._add('warning', message)
+
+    def error(self, message):
+        self._add('error', message)
+
+
+def _safe_log_text(text):
+    """Redact credentials, cookies, tokens and server paths from diagnostic text."""
+    cleaned = _CREDENTIAL_URL_RE.sub(r'\1***@', str(text or ''))
+    cleaned = _SECRET_HEADER_RE.sub(r'\1=***', cleaned)
+    cleaned = _SECRET_QUERY_RE.sub(r'\1=***', cleaned)
+    return _LOCAL_PATH_RE.sub('<redacted-path>', cleaned).replace('\r', ' ').replace('\n', ' ')
+
+
+def _loggable_error_line(error):
+    text = str(error).strip() if str(error).strip() else 'unknown error'
+    return _safe_log_text(text.splitlines()[0])
+
+
+def _http_status_from(*texts):
+    for text in texts:
+        for line in str(text or '').splitlines():
+            match = _HTTP_STATUS_RE.search(line)
+            if match:
+                return match.group(1)
+    return 'none'
+
+
+def _extractor_from(*texts):
+    for text in texts:
+        match = _EXTRACTOR_RE.search(str(text or ''))
+        if match:
+            return match.group(1)
+    return 'unknown'
+
+
+def _failure_reason(detail, http_status='none', bot_attempts=0, js_runtime_available=True):
+    """Return a stable diagnostic code for server logs."""
+    text = (detail or '').lower()
+    if 'download cancelled' in text:
+        return 'cancelled'
+    if http_status == '429' or any(marker in text for marker in _RATE_LIMIT_MARKERS):
+        return 'http_429'
+    if any(marker in text for marker in _TIMEOUT_MARKERS):
+        return 'timeout'
+    if any(marker in text for marker in _NETWORK_MARKERS) or http_status.startswith('5'):
+        return 'network_failure'
+    if any(marker in text for marker in _AUTH_MARKERS):
+        return 'authentication_required'
+    if any(marker in text for marker in _UNAVAILABLE_MARKERS):
+        return 'video_unavailable'
+    if any(marker in text for marker in _DRM_MARKERS):
+        return 'drm_protected'
+    if not js_runtime_available and 'no video formats found' in text:
+        return 'missing_js_runtime'
+    if any(marker in text for marker in _UNSUPPORTED_FORMAT_MARKERS):
+        return 'unsupported_format'
+    if any(marker in text for marker in _BOT_MARKERS + _FORBIDDEN_MARKERS) or http_status == '403':
+        return 'server_ip_blocked' if bot_attempts >= 2 else 'bot_verification_or_403'
+    return 'unknown_extractor_error'
 
 
 def _int_env(name: str, default: int, minimum: int = 1, maximum: int = 60) -> int:
@@ -186,49 +299,63 @@ def _bitrate_from(quality):
     return str(normalize_audio_bitrate(quality))
 
 
-def _classify_error(detail):
-    """Map a sanitized yt-dlp error line to an accurate public message."""
+def _classify_error(detail, js_runtime_available=True):
+    """Map a yt-dlp error line to an accurate, credential-free public message.
+
+    The original exception is preserved in internal_message for diagnostics;
+    only sanitized text appears in public_message.
+    """
+    safe = _safe_log_text(detail)
+    # Preserve the original exception type name for internal diagnostics.
+    orig_type = getattr(detail, '__class__', type(detail)).__name__ if not isinstance(detail, str) else 'string'
     text = (detail or '').lower()
+
     if 'download cancelled' in text:
-        return ServiceError('Download cancelled.', f'YouTube cancellation: {detail}')
+        return ServiceError('Download cancelled.', f'YouTube cancellation: {safe}')
     if any(marker in text for marker in _RATE_LIMIT_MARKERS):
         return ServiceError(
             'YouTube is rate-limiting this server right now. Wait a few minutes and try again.',
-            f'YouTube HTTP 429: {detail}',
+            f'YouTube HTTP 429: {safe}',
         )
     if any(marker in text for marker in _TIMEOUT_MARKERS + _NETWORK_MARKERS):
         return ServiceError(
             'Network connection failed.',
-            f'YouTube network failure: {detail}',
+            f'YouTube network failure: {safe}',
         )
     if any(marker in text for marker in _AUTH_MARKERS):
         return ServiceError(
             'This video requires authentication.',
-            f'YouTube authentication required: {detail}',
+            f'YouTube authentication required: {safe}',
         )
     if any(marker in text for marker in _UNAVAILABLE_MARKERS):
         return ServiceError(
             'This video is unavailable.',
-            f'YouTube video unavailable: {detail}',
+            f'YouTube video unavailable: {safe}',
         )
     if any(marker in text for marker in _DRM_MARKERS):
         return ServiceError(
             'This YouTube video is DRM-protected and cannot be downloaded.',
-            f'YouTube DRM protection: {detail}',
+            f'YouTube DRM protection: {safe}',
+        )
+    if not js_runtime_available and 'no video formats found' in text:
+        return ServiceError(
+            'YouTube temporarily restricted downloads from this server. Please try again later.',
+            f'YouTube missing JavaScript runtime: {safe}',
         )
     if any(marker in text for marker in _UNSUPPORTED_FORMAT_MARKERS):
         return ServiceError(
             'This YouTube video has no downloadable format in the requested quality. Try another quality or format.',
-            f'YouTube unsupported format: {detail}',
+            f'YouTube unsupported format: {safe}',
         )
-    if any(marker in text for marker in _BOT_MARKERS + _FORBIDDEN_MARKERS):
+    if any(marker in text for marker in _BOT_MARKERS + _FORBIDDEN_MARKERS) or 'http error 403' in text:
         return ServiceError(
-            'YouTube temporarily restricted downloads. Please try again later.',
-            f'YouTube bot check / HTTP 403: {detail}',
+            'YouTube temporarily restricted downloads from this server (bot verification). Please try again later.',
+            f'YouTube bot check / server IP blocked / HTTP 403: {safe}',
         )
+    # Generic fallback: include original type and sanitized detail for debugging.
     return ServiceError(
         'YouTube temporarily restricted downloads. Please try again later.',
-        f'YouTube metadata lookup failed: {detail}',
+        f'YouTube metadata lookup failed [{orig_type}]: {safe}',
     )
 
 
@@ -246,15 +373,63 @@ def _cookie_options():
     return {}
 
 
-def _js_runtime_options():
-    """Enable available JavaScript runtimes needed for modern yt-dlp."""
+def _configured_js_runtimes():
     configured = os.getenv('YOUTUBE_JS_RUNTIMES', 'deno,node')
-    supported = {'deno', 'node', 'bun', 'quickjs'}
+    supported = ('deno', 'node', 'bun', 'quickjs')
     names = [
         name.strip().lower()
         for name in configured.split(',')
         if name.strip().lower() in supported
-    ] or ['deno', 'node']
+    ]
+    return names or ['deno', 'node']
+
+
+def _js_runtime_available():
+    """Check whether at least one yt-dlp-supported JS runtime version is installed."""
+    import subprocess
+
+    names = _configured_js_runtimes()
+    key = ','.join(names)
+    if key in _JS_RUNTIME_CACHE:
+        return _JS_RUNTIME_CACHE[key]
+    available = False
+    for name in names:
+        path = shutil.which(name)
+        if not path:
+            continue
+        minimum = _JS_RUNTIME_MIN_VERSIONS.get(name)
+        if minimum is None:
+            available = True
+            continue
+        try:
+            result = subprocess.run(
+                [path, '--version'],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        match = re.search(r'(\d+)\.(\d+)(?:\.(\d+))?', result.stdout or result.stderr or '')
+        if match:
+            version = (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0))
+            if version >= minimum:
+                available = True
+    _JS_RUNTIME_CACHE[key] = available
+    return available
+
+
+def _js_runtime_options():
+    """Enable configured JavaScript runtimes needed for modern yt-dlp."""
+    global _JS_RUNTIME_WARNED
+    names = _configured_js_runtimes()
+    if not _js_runtime_available() and not _JS_RUNTIME_WARNED:
+        logger.warning(
+            'youtube_js_runtime_missing configured=%s (install Deno >=2.3 or Node.js >=22 with yt-dlp-ejs)',
+            ','.join(names),
+        )
+        _JS_RUNTIME_WARNED = True
     return {'js_runtimes': {name: {} for name in names}}
 
 
@@ -267,6 +442,7 @@ def _base_options(clients=None, playlist=False):
         'socket_timeout': _int_env('YOUTUBE_SOCKET_TIMEOUT', 12),
         'retries': _int_env('YOUTUBE_MAX_RETRIES', 2, minimum=0, maximum=4),
         'extractor_retries': 0,
+        'logger': _CapturingLogger(),
     }
     if playlist:
         # Public playlist links download/preview the first available public item,
@@ -284,21 +460,43 @@ def _base_options(clients=None, playlist=False):
     return options
 
 
+def _log_extract_failure(attempts, http_status, extractor, reason, server_ip_blocked):
+    """Log a structured, credential-free diagnostic summary for operators."""
+    configured_runtimes = os.getenv('YOUTUBE_JS_RUNTIMES', 'deno,node')
+    logger.error(
+        'youtube_extract_failed attempts=%d http_status=%s extractor=%s reason=%s '
+        'server_ip_blocked=%s js_runtime_available=%s js_runtimes=%s '
+        'cookies_configured=%s proxy_configured=%s',
+        attempts,
+        http_status,
+        extractor,
+        reason,
+        server_ip_blocked,
+        _js_runtime_available(),
+        configured_runtimes,
+        bool(_cookie_options()),
+        bool(os.getenv('YOUTUBE_PROXY')),
+    )
+
+
 def _extract(url):
     """Return (info, options) using a bounded number of player-client batches."""
     _progress_hook, cancel_event = _request_hooks()
     url = normalize_url(url)
     playlist = _is_playlist_url(url)
     errors = []
+    js_available = _js_runtime_available()
     max_attempts = min(
         len(PLAYER_CLIENT_BATCHES),
         1 + _int_env('YOUTUBE_MAX_RETRIES', 2, minimum=0, maximum=4),
     )
     bot_attempts = 0
+    last_status, last_extractor, last_reason = 'none', 'unknown', 'unknown_extractor_error'
 
     for index, clients in enumerate(PLAYER_CLIENT_BATCHES[:max_attempts]):
         _check_cancelled(cancel_event)
         options = _base_options(clients, playlist=playlist)
+        capture = options['logger']
         label = ','.join(clients)
         _throttle(cancel_event)
         try:
@@ -316,23 +514,37 @@ def _extract(url):
         except ServiceError:
             raise
         except Exception as error:
-            first_line = str(error).splitlines()[0] if str(error) else 'unknown error'
-            errors.append(first_line)
-            logger.warning('YouTube client batch %s failed: %s', label, first_line)
-            lowered = first_line.lower()
+            safe_detail = _loggable_error_line(error)
+            # Preserve the original exception type for internal diagnostics.
+            orig_type = getattr(error, '__class__', type(error)).__name__
+            captured = '\n'.join(message for _level, message in capture.lines)
+            status = _http_status_from(safe_detail, captured)
+            extractor = _extractor_from(safe_detail, captured)
+            reason = _failure_reason(safe_detail, status, bot_attempts + 1, js_available)
+            last_status, last_extractor, last_reason = status, extractor, reason
+            errors.append(safe_detail)
+            logger.warning(
+                'youtube_extract_attempt_failed attempt=%d batch=%s http_status=%s '
+                'extractor=%s reason=%s detail=%s error_type=%s',
+                index + 1, label, status, extractor, reason, safe_detail, orig_type,
+            )
+            lowered = safe_detail.lower()
             fatal = (
                 _UNAVAILABLE_MARKERS + _AUTH_MARKERS + _DRM_MARKERS + _UNSUPPORTED_FORMAT_MARKERS
             )
             transient = _RATE_LIMIT_MARKERS + _TIMEOUT_MARKERS + _NETWORK_MARKERS
             if any(marker in lowered for marker in fatal):
-                raise _classify_error(first_line) from error
-            if any(marker in lowered for marker in _BOT_MARKERS + _FORBIDDEN_MARKERS):
+                _log_extract_failure(index + 1, status, extractor, reason, False)
+                raise _classify_error(safe_detail, js_runtime_available=js_available) from error
+            if any(marker in lowered for marker in _BOT_MARKERS + _FORBIDDEN_MARKERS) or status == '403':
                 # Try one alternate client batch, then stop rather than loop forever.
                 bot_attempts += 1
                 if bot_attempts >= 2:
-                    raise _classify_error(first_line) from error
+                    _log_extract_failure(index + 1, status, extractor, reason, True)
+                    raise _classify_error(safe_detail, js_runtime_available=js_available) from error
             elif not any(marker in lowered for marker in transient):
-                raise _classify_error(first_line) from error
+                _log_extract_failure(index + 1, status, extractor, reason, False)
+                raise _classify_error(safe_detail, js_runtime_available=js_available) from error
             if index + 1 < max_attempts:
                 wait = _backoff_seconds(index)
                 if cancel_event is not None:
@@ -341,7 +553,8 @@ def _extract(url):
                     time.sleep(wait)
                 _check_cancelled(cancel_event)
 
-    raise _classify_error(errors[0] if errors else 'unknown error')
+    _log_extract_failure(len(errors), last_status, last_extractor, last_reason, False)
+    raise _classify_error(errors[0] if errors else 'unknown error', js_runtime_available=js_available)
 
 
 def _detect_content_type(url, info, formats):
@@ -482,6 +695,7 @@ def download(
     with request_context(progress_hook=progress_hook, cancel_event=cancel_event):
         _info, working_options = _extract(url)
     _check_cancelled(cancel_event)
+    options = dict(working_options)
 
     folder = os.path.join(ensure_download_dir(), uuid.uuid4().hex)
     try:
@@ -490,7 +704,6 @@ def download(
             _check_cancelled(cancel_event)
             _throttle(cancel_event)
             ffmpeg = ffmpeg_binary()
-            options = dict(working_options)
             options.update({
                 'outtmpl': os.path.join(folder, '%(id)s.%(ext)s'),
                 'ffmpeg_location': ffmpeg,
@@ -539,6 +752,24 @@ def download(
         _remove_job(folder)
         raise
     except Exception as error:
-        logger.exception('YouTube download failed')
+        capture = options.get('logger') if isinstance(options.get('logger'), _CapturingLogger) else None
+        safe_detail = _loggable_error_line(error)
+        captured = '\n'.join(message for _level, message in capture.lines) if capture else ''
+        status = _http_status_from(safe_detail, captured)
+        extractor = _extractor_from(safe_detail, captured)
+        reason = _failure_reason(safe_detail, status, 2, _js_runtime_available())
+        logger.error(
+            'youtube_download_failed http_status=%s extractor=%s reason=%s '
+            'server_ip_blocked=%s js_runtime_available=%s cookies_configured=%s '
+            'proxy_configured=%s detail=%s',
+            status,
+            extractor,
+            reason,
+            reason == 'server_ip_blocked',
+            _js_runtime_available(),
+            bool(_cookie_options()),
+            bool(os.getenv('YOUTUBE_PROXY')),
+            safe_detail,
+        )
         _remove_job(folder)
-        raise _classify_error(str(error).splitlines()[0] if str(error) else 'download error') from error
+        raise _classify_error(safe_detail, js_runtime_available=_js_runtime_available()) from error

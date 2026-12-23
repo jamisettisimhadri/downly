@@ -33,8 +33,8 @@ The included deployment serves the frontend and API from **one origin** (`/api`)
 
 ## 4. Prerequisites
 
-- Local development: Python 3.11+ (3.13 recommended), Node.js 20+ and/or Deno for `yt-dlp` JavaScript challenges, npm, FFmpeg on `PATH`.
-- Docker deployment: Docker Engine with Compose v2; FFmpeg and Node.js are installed inside the backend image (with `yt-dlp-ejs` in `requirements.txt`).
+- Local development: Python 3.11+ (3.13 recommended), Node.js >=22 and/or Deno >=2.3 for `yt-dlp` JavaScript challenges, npm, FFmpeg on `PATH`.
+- Docker deployment: Docker Engine with Compose v2; FFmpeg and Node.js 24 are installed inside the backend image (with `yt-dlp-ejs` in `requirements.txt`).
 - Automatic HTTPS: a DNS record pointing at your server and ports 80/443 open.
 
 ## 5. Environment configuration
@@ -122,7 +122,7 @@ Open `http://localhost:5173`.
 
 FFmpeg is required for MP3 conversion and 1080p YouTube merges. It is discovered via `FFMPEG_PATH` (or legacy `FFMPEG_BINARY`), `PATH`, `/usr/bin/ffmpeg`, `/usr/local/bin/ffmpeg`, and `/opt/homebrew/bin/ffmpeg`. If missing, `/api/health` reports `ffmpegAvailable: false` and MP3 requests return a clear configuration error.
 
-`yt-dlp>=2026.12.12` uses a JavaScript runtime for YouTube challenge solving. Docker installs Node.js together with `yt-dlp-ejs`; for local development install Node.js 20+ and/or Deno plus `pip install -r requirements.txt` (which includes `yt-dlp-ejs`). Set `YOUTUBE_JS_RUNTIMES` to restrict which runtimes are used.
+`yt-dlp>=2026.12.12` uses a JavaScript runtime for YouTube challenge solving (`yt-dlp-ejs`). Node.js must be >=22 and Deno >=2.3; older versions are reported as unsupported by `yt-dlp` and diagnosed as a missing JS runtime. Docker copies Node.js 24 from `node:24-trixie-slim` (Debian's apt `nodejs` 20 package is too old); for local development install a supported runtime plus `pip install -r requirements.txt`. Set `YOUTUBE_JS_RUNTIMES` to restrict which runtimes are used.
 
 YouTube downloads can be cancelled from the preview UI; cancelling aborts the browser request and signals the in-flight server download to stop and remove its temporary files.
 
@@ -265,7 +265,7 @@ python -m compileall -q backend
 docker compose config --quiet
 ```
 
-Tests cover URL validation, rate limiting, cleanup (expiration, cap, invalid paths, locked files, duplicate workers), Instagram Reel/image/carousel extraction and JPG/MP4/MP3 downloads, YouTube Shorts and public playlist links, video/audio quality and bitrate selection, explicit-only cookies and JS runtime options, bounded 429/bot retries and fail-fast unavailable errors, cancellation and progress hooks, concurrent download limits and isolation, mocked extraction failures (403, 429, sign-in/bot, timeout, private/unavailable, network), unsupported media and formats, stale preview prevention, temporary file cleanup on failures, short-lived token safety, FFmpeg discovery and bitrate arguments, and image-only/carousel/cancel UI states.
+Tests cover URL validation, rate limiting, cleanup (expiration, cap, invalid paths, locked files, duplicate workers), Instagram Reel/image/carousel extraction and JPG/MP4/MP3 downloads, YouTube Shorts and public playlist links, video/audio quality and bitrate selection, explicit-only cookies and JS runtime options, bounded 429/bot retries and fail-fast unavailable errors, cancellation and progress hooks, concurrent download limits and isolation, mocked extraction failures (403, 429, sign-in/bot, timeout, private/unavailable, network), unsupported media and formats, stale preview prevention, temporary file cleanup on failures, short-lived token safety, FFmpeg discovery and bitrate arguments, credential/path redaction, structured diagnostic log fields, JS-runtime classification, and image-only/carousel/cancel UI states.
 
 ## 13. Production deployment guidance
 
@@ -301,6 +301,8 @@ Because rate limiting, download tokens and the cleanup scheduler are in-process,
 ## 14. Structured logging and monitoring
 
 Python standard logging is configured in `backend/logging_utils.py` with `LOG_LEVEL`, JSON-safe key/value messages and a `request_id` correlation ID (accepting `X-Request-Id` or generating a short random ID, returned in the response header). Logs include method, path (never full query strings), status, duration, extraction/download outcomes, cleanup results, and rate-limit rejections. Cookies, credentials, `Authorization` headers and sensitive URL query parameters are never logged.
+
+YouTube extraction/download failures emit `youtube_extract_attempt_failed`, `youtube_extract_failed` and `youtube_download_failed` with `http_status`, `extractor`, `reason` (for example `http_429`, `bot_verification_or_403`, `server_ip_blocked`, `missing_js_runtime`, `unsupported_format`, `network_failure`, `video_unavailable`), `server_ip_blocked`, `js_runtime_available`, `cookies_configured` and `proxy_configured`. yt-dlp's own error/warning output is captured in memory and passed through a redaction filter (URL credentials, `Cookie`/`Authorization` headers, token query parameters and local paths are replaced with `***` / `<redacted-path>`); raw tracebacks are never logged. When a server IP is challenged after the bounded client-batch attempts, the API returns `YouTube temporarily restricted downloads from this server (bot verification). Please try again later.` rather than a fake download.
 
 ## 15. Security and privacy notes
 
