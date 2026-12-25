@@ -37,6 +37,10 @@ PLAYER_CLIENT_BATCHES = (
     ('tv_samsung', 'web', 'mweb', 'tv'),
     ('visionos', 'tv_simply'),
 )
+COOKIE_PLAYER_CLIENT_BATCHES = (
+    ('web', 'mweb', 'web_safari', 'tv'),
+    ('web_embedded', 'mweb', 'tv', 'android'),
+)
 PLAYER_CLIENTS = PLAYER_CLIENT_BATCHES[0]
 
 _UNAVAILABLE_MARKERS = (
@@ -349,7 +353,7 @@ def _classify_error(detail, js_runtime_available=True):
         )
     if any(marker in text for marker in _BOT_MARKERS + _FORBIDDEN_MARKERS) or 'http error 403' in text:
         return ServiceError(
-            'YouTube temporarily restricted downloads from this server (bot verification). Please try again later.',
+            'YouTube temporarily restricted downloads from this server (bot verification or server IP block). Please try again later.',
             f'YouTube bot check / server IP blocked / HTTP 403: {safe}',
         )
     # Generic fallback: include original type and sanitized detail for debugging.
@@ -433,6 +437,19 @@ def _js_runtime_options():
     return {'js_runtimes': {name: {} for name in names}}
 
 
+def runtime_diagnostics():
+    """Safe runtime diagnostics for health/logging (no secrets/paths)."""
+    names = _configured_js_runtimes()
+    return {
+        'yt_dlp_version': getattr(yt_dlp.version, '__version__', 'unknown'),
+        'js_runtime_available': _js_runtime_available(),
+        'js_runtimes_configured': names,
+        'cookies_configured': bool(_cookie_options()),
+        'proxy_configured': bool(os.getenv('YOUTUBE_PROXY')),
+        'ffmpeg_available': bool(ffmpeg_binary()),
+    }
+
+
 def _base_options(clients=None, playlist=False):
     options = {
         'quiet': True,
@@ -486,14 +503,15 @@ def _extract(url):
     playlist = _is_playlist_url(url)
     errors = []
     js_available = _js_runtime_available()
+    batches = COOKIE_PLAYER_CLIENT_BATCHES if _cookie_options() else PLAYER_CLIENT_BATCHES
     max_attempts = min(
-        len(PLAYER_CLIENT_BATCHES),
+        len(batches),
         1 + _int_env('YOUTUBE_MAX_RETRIES', 2, minimum=0, maximum=4),
     )
     bot_attempts = 0
     last_status, last_extractor, last_reason = 'none', 'unknown', 'unknown_extractor_error'
 
-    for index, clients in enumerate(PLAYER_CLIENT_BATCHES[:max_attempts]):
+    for index, clients in enumerate(batches[:max_attempts]):
         _check_cancelled(cancel_event)
         options = _base_options(clients, playlist=playlist)
         capture = options['logger']

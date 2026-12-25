@@ -37,6 +37,21 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception('Startup download cleanup failed')
 
+    try:
+        yt = youtube_service.runtime_diagnostics()
+        logger.info(
+            'startup_diagnostics ffmpeg_available=%s yt_dlp_version=%s js_runtime_available=%s '
+            'js_runtimes=%s cookies_configured=%s proxy_configured=%s',
+            yt['ffmpeg_available'],
+            yt['yt_dlp_version'],
+            yt['js_runtime_available'],
+            ','.join(yt['js_runtimes_configured']),
+            yt['cookies_configured'],
+            yt['proxy_configured'],
+        )
+    except Exception:
+        logger.exception('Startup diagnostics failed')
+
     stop_cleanup = cleanup.start_background_cleanup()
     app.state.stop_cleanup = stop_cleanup
     try:
@@ -240,12 +255,20 @@ def _file_response_for_path(path: str, file_name: str, media_type: str):
 
 @app.get('/api/health')
 def health():
+    yt = youtube_service.runtime_diagnostics()
     return {
         'status': 'ok',
         'service': 'Downly API',
         'version': API_VERSION,
         'timestamp': datetime.now(timezone.utc).isoformat(),
         'ffmpegAvailable': bool(ffmpeg_binary()),
+        'youtube': {
+            'ytDlpVersion': yt['yt_dlp_version'],
+            'jsRuntimeAvailable': yt['js_runtime_available'],
+            'jsRuntimesConfigured': yt['js_runtimes_configured'],
+            'cookiesConfigured': yt['cookies_configured'],
+            'proxyConfigured': yt['proxy_configured'],
+        },
         'storage': cleanup.snapshot(),
         'downloads': download_tokens.snapshot(),
     }

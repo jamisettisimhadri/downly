@@ -176,9 +176,9 @@ export default function HomePage() {
           <div className="error-card" role="alert">
             <span className="error-card__icon"><AlertCircle size={22} /></span>
             <div>
-              <h3>We couldn’t read that link</h3>
+              <h3>Couldn’t fetch this video</h3>
               <p>{error}</p>
-              <span>Tip: use a public Instagram post, Reel or carousel, or a public YouTube video or Short.</span>
+              <span>Check that the link is public and supported. If YouTube is temporarily restricting this server, wait a moment and try again.</span>
             </div>
             <button type="button" className="button button--ghost button--sm" onClick={() => inputRef.current?.focus()}>
               Edit link

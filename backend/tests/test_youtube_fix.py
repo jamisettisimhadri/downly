@@ -88,9 +88,9 @@ def _fake_ytdlp(monkeypatch, errors=None, info=None, progress_events=None):
     ('detail', 'expected'),
     [
         ("ERROR: Sign in to confirm you're not a bot",
-         'YouTube temporarily restricted downloads from this server (bot verification). Please try again later.'),
+         'YouTube temporarily restricted downloads from this server (bot verification or server IP block). Please try again later.'),
         ('ERROR: HTTP Error 403: Forbidden',
-         'YouTube temporarily restricted downloads from this server (bot verification). Please try again later.'),
+         'YouTube temporarily restricted downloads from this server (bot verification or server IP block). Please try again later.'),
         ('ERROR: HTTP Error 429: Too Many Requests',
          'YouTube is rate-limiting this server right now. Wait a few minutes and try again.'),
         ('ERROR: Sign in to verify your age', 'This video requires authentication.'),
@@ -369,7 +369,7 @@ def test_api_classifies_youtube_429_bot_and_invalid_url(client, monkeypatch):
     bot = client.post('/api/downloads', json={'url': YOUTUBE_URL, 'format': 'mp4'})
     assert bot.status_code == 502
     assert bot.json()['detail'] == (
-        'YouTube temporarily restricted downloads from this server (bot verification). Please try again later.'
+        'YouTube temporarily restricted downloads from this server (bot verification or server IP block). Please try again later.'
     )
 
     invalid = client.get('/api/videos/info', params={'url': 'https://youtube.com/'})
