@@ -53,7 +53,7 @@ function normalizeVideoInfo(data, url) {
   const allowedFormats = ['jpg', 'mp4', 'mp3'];
   const formats = Array.isArray(data?.formats)
     ? data.formats.filter((item) => allowedFormats.includes(item))
-    : ['mp4'];
+    : (data?.embedUrl ? [] : ['mp4']);
   const hasFormats = formats.length > 0;
 
   const mediaItems = Array.isArray(data?.mediaItems)
@@ -104,6 +104,8 @@ function normalizeVideoInfo(data, url) {
     ),
     mediaItems,
     isCarousel: Boolean(data?.isCarousel) || mediaItems.length > 1,
+    embedUrl: typeof data?.embedUrl === 'string' ? data.embedUrl : '',
+    watchUrl: typeof data?.watchUrl === 'string' ? data.watchUrl : '',
     sourceUrl: url,
   };
 }

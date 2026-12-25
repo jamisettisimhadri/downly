@@ -22,7 +22,7 @@ from errors import ServiceError
 from logging_utils import configure_logging, request_id_var
 from monitoring import MetricsMiddleware, metrics
 from rate_limit import limit_download, limit_info, limiter
-from services import cleanup, instagram_service, youtube_service
+from services import cleanup, direct_media_service, instagram_service, youtube_service
 from services.common import MAX_MEDIA_ITEMS, detect_platform, ffmpeg_binary, normalize_url
 
 configure_logging()
@@ -152,8 +152,13 @@ async def unexpected_error_handler(request: Request, error: Exception):
     )
 
 
-def _service_for(url):
-    platform = detect_platform(url)
+def _service_for(url, allow_direct=False):
+    try:
+        platform = detect_platform(url)
+    except ValueError:
+        if allow_direct:
+            return direct_media_service, 'direct'
+        raise
     return (instagram_service if platform == 'instagram' else youtube_service), platform
 
 
@@ -162,7 +167,7 @@ def _public_error(error: Exception, action: str) -> HTTPException:
         return HTTPException(status_code=400, detail=str(error))
     if isinstance(error, ServiceError):
         error.log(action)
-        return HTTPException(status_code=502, detail=error.public_message)
+        return HTTPException(status_code=getattr(error, 'status_code', 502), detail=error.public_message)
 
     logger.exception('Unexpected error during %s: %s', action, type(error).__name__)
     return HTTPException(
@@ -191,8 +196,8 @@ def _prepare_download(url, file_format, quality, title, media_index=None):
 
     try:
         url = normalize_url(url)
-        service, platform = _service_for(url)
-        extra = {'media_index': media_index} if media_index is not None else {}
+        service, platform = _service_for(url, allow_direct=True)
+        extra = {'media_index': media_index} if media_index is not None and platform == 'instagram' else {}
         path = service.download(url, file_format, quality, title, **extra)
     except Exception as error:
         raise _public_error(error, 'download') from error
@@ -262,13 +267,7 @@ def health():
         'version': API_VERSION,
         'timestamp': datetime.now(timezone.utc).isoformat(),
         'ffmpegAvailable': bool(ffmpeg_binary()),
-        'youtube': {
-            'ytDlpVersion': yt['yt_dlp_version'],
-            'jsRuntimeAvailable': yt['js_runtime_available'],
-            'jsRuntimesConfigured': yt['js_runtimes_configured'],
-            'cookiesConfigured': yt['cookies_configured'],
-            'proxyConfigured': yt['proxy_configured'],
-        },
+        'youtube': yt,
         'storage': cleanup.snapshot(),
         'downloads': download_tokens.snapshot(),
     }

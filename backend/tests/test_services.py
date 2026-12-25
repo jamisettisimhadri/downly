@@ -48,31 +48,24 @@ def test_safe_filename_strips_slashes_and_keeps_extension():
     assert common.safe_filename('', 'MP3') == 'downly-video.mp3'
 
 
-def test_youtube_get_info_maps_formats(monkeypatch):
-    info = {
-        'id': 'abc123',
-        'title': 'Sample video',
-        'channel': 'Sample channel',
-        'duration': 125,
-        'view_count': 2400,
-        'upload_date': '20250115',
-        'thumbnail': 'https://example.com/thumb.jpg',
-        'formats': [
-            {'height': 360, 'vcodec': 'h264'},
-            {'height': 1080, 'vcodec': 'h264'},
-            {'abr': 192, 'vcodec': 'none'},
-            {'abr': 128, 'vcodec': 'none'},
-        ],
-    }
-    monkeypatch.setattr(youtube_service, '_extract', lambda _url: (info, {}))
+def test_youtube_get_info_uses_data_api(monkeypatch):
+    monkeypatch.setenv('YOUTUBE_API_KEY', 'test-key')
+    payload = {'items':[{'id':'abc123','snippet':{'title':'Sample video','channelTitle':'Sample channel','publishedAt':'2025-01-15T00:00:00Z','thumbnails':{'high':{'url':'https://example.com/thumb.jpg'}}},'contentDetails':{'duration':'PT2M5S'},'statistics':{'viewCount':'2400'}}]}
+    class R:
+        status=200
+        def read(self): return __import__('json').dumps(payload).encode('utf-8')
+        def __enter__(self): return self
+        def __exit__(self,*a): return False
+    monkeypatch.setattr(youtube_service, 'urlopen', lambda request, timeout=10: R())
 
     result = youtube_service.get_info('https://www.youtube.com/shorts/abc123')
 
     assert result['id'] == 'abc123'
     assert result['type'] == 'YouTube Shorts'
-    assert [item['label'] for item in result['qualities']] == ['1080p', '360p']
-    assert [item['label'] for item in result['audioBitrates']] == ['192 kbps', '128 kbps']
+    assert result['title'] == 'Sample video'
     assert result['duration'] == '2:05'
+    assert result['embedUrl'] == 'https://www.youtube.com/embed/abc123'
+    assert result['formats'] == []
 
 
 def test_instagram_shortcode_from_rejects_path_traversal():
