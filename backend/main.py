@@ -22,7 +22,7 @@ from errors import ServiceError
 from logging_utils import configure_logging, request_id_var
 from monitoring import MetricsMiddleware, metrics
 from rate_limit import limit_download, limit_info, limiter
-from services import cleanup, direct_media_service, instagram_service, youtube_service
+from services import cleanup, instagram_service, youtube_service
 from services.common import MAX_MEDIA_ITEMS, detect_platform, ffmpeg_binary, normalize_url
 
 configure_logging()
@@ -36,21 +36,6 @@ async def lifespan(app: FastAPI):
         cleanup.cleanup_old_downloads()
     except Exception:
         logger.exception('Startup download cleanup failed')
-
-    try:
-        yt = youtube_service.runtime_diagnostics()
-        logger.info(
-            'startup_diagnostics ffmpeg_available=%s yt_dlp_version=%s js_runtime_available=%s '
-            'js_runtimes=%s cookies_configured=%s proxy_configured=%s',
-            yt['ffmpeg_available'],
-            yt['yt_dlp_version'],
-            yt['js_runtime_available'],
-            ','.join(yt['js_runtimes_configured']),
-            yt['cookies_configured'],
-            yt['proxy_configured'],
-        )
-    except Exception:
-        logger.exception('Startup diagnostics failed')
 
     stop_cleanup = cleanup.start_background_cleanup()
     app.state.stop_cleanup = stop_cleanup
@@ -152,13 +137,8 @@ async def unexpected_error_handler(request: Request, error: Exception):
     )
 
 
-def _service_for(url, allow_direct=False):
-    try:
-        platform = detect_platform(url)
-    except ValueError:
-        if allow_direct:
-            return direct_media_service, 'direct'
-        raise
+def _service_for(url):
+    platform = detect_platform(url)
     return (instagram_service if platform == 'instagram' else youtube_service), platform
 
 
@@ -167,7 +147,7 @@ def _public_error(error: Exception, action: str) -> HTTPException:
         return HTTPException(status_code=400, detail=str(error))
     if isinstance(error, ServiceError):
         error.log(action)
-        return HTTPException(status_code=getattr(error, 'status_code', 502), detail=error.public_message)
+        return HTTPException(status_code=502, detail=error.public_message)
 
     logger.exception('Unexpected error during %s: %s', action, type(error).__name__)
     return HTTPException(
@@ -196,8 +176,8 @@ def _prepare_download(url, file_format, quality, title, media_index=None):
 
     try:
         url = normalize_url(url)
-        service, platform = _service_for(url, allow_direct=True)
-        extra = {'media_index': media_index} if media_index is not None and platform == 'instagram' else {}
+        service, platform = _service_for(url)
+        extra = {'media_index': media_index} if media_index is not None else {}
         path = service.download(url, file_format, quality, title, **extra)
     except Exception as error:
         raise _public_error(error, 'download') from error
@@ -260,14 +240,12 @@ def _file_response_for_path(path: str, file_name: str, media_type: str):
 
 @app.get('/api/health')
 def health():
-    yt = youtube_service.runtime_diagnostics()
     return {
         'status': 'ok',
         'service': 'Downly API',
         'version': API_VERSION,
         'timestamp': datetime.now(timezone.utc).isoformat(),
         'ffmpegAvailable': bool(ffmpeg_binary()),
-        'youtube': yt,
         'storage': cleanup.snapshot(),
         'downloads': download_tokens.snapshot(),
     }

@@ -221,36 +221,40 @@ def test_instagram_carousel_lists_every_item_and_downloads_selected_item(client,
     assert 'cannot be downloaded as MP4' in bad_pairing.json()['detail']
 
 
-# 4. YouTube URL returns metadata + embed (no server-side download)
+# 4. YouTube Shorts URL (and youtu.be metadata detection)
 @pytest.mark.parametrize('url', [SHORTS_URL, YOUTUBE_URL, 'https://youtu.be/Sh0rt12345'])
-def test_youtube_info_returns_metadata_and_embed(client, monkeypatch, url):
-    monkeypatch.setenv('YOUTUBE_API_KEY', 'test-key')
-    payload = {'items':[{'id':'Sh0rt12345','snippet':{'title':'A quick recipe','channelTitle':'Kitchen','publishedAt':'2026-01-10T00:00:00Z','thumbnails':{'high':{'url':'https://example.com/thumb.jpg'}}},'contentDetails':{'duration':'PT35S'},'statistics':{'viewCount':'4200'}}]}
-    class R:
-        status=200
-        def read(self): return __import__('json').dumps(payload).encode('utf-8')
-        def __enter__(self): return self
-        def __exit__(self,*a): return False
-    monkeypatch.setattr(youtube_service, 'urlopen', lambda request, timeout=10: R())
+def test_youtube_shorts_and_regular_video_info(client, monkeypatch, url):
+    _install_youtube(monkeypatch, _youtube_info())
 
     response = client.get('/api/videos/info', params={'url': url})
     assert response.status_code == 200
     body = response.json()
-    assert body['type'] in ('YouTube Shorts', 'YouTube Video')
+    assert body['type'] == 'YouTube Shorts'
     assert body['title'] == 'A quick recipe'
     assert body['duration'] == '0:35'
     assert body['thumbnail'] == 'https://example.com/thumb.jpg'
-    assert body['embedUrl'].startswith('https://www.youtube.com/embed/')
-    assert body['id']
-    assert body['formats'] == []
+    assert [option['label'] for option in body['qualities']] == ['1080p', '720p']
+    assert [option['label'] for option in body['audioBitrates']] == ['192 kbps', '128 kbps']
 
 
-# 5. YouTube server-side download is disabled (metadata/embed only)
-def test_youtube_download_is_disabled(client, monkeypatch):
-    monkeypatch.setenv('YOUTUBE_API_KEY', 'test-key')
-    response = client.post('/api/downloads', json={'url': YOUTUBE_URL, 'format': 'mp4'})
-    assert response.status_code == 503
-    assert 'does not download youtube media' in response.json()['detail'].lower()
+# 5. Regular YouTube URL keeps working with MP4/MP3 downloads
+def test_regular_youtube_download_mp4_and_mp3(client, monkeypatch):
+    info = _youtube_info(id='dQw4w9WgXcQ', title='Long video', duration=504, width=1920, height=1080)
+    _install_youtube(monkeypatch, info)
+    monkeypatch.setattr(youtube_service, 'ffmpeg_binary', lambda: '/usr/bin/ffmpeg')
+    monkeypatch.setattr(youtube_service, 'require_ffmpeg', lambda: '/usr/bin/ffmpeg')
+
+    mp4 = client.post('/api/downloads', json={'url': YOUTUBE_URL, 'format': 'mp4', 'quality': '720p'})
+    assert mp4.status_code == 200
+    assert client.get(mp4.json()['downloadUrl']).status_code == 200
+
+    mp3 = client.post('/api/downloads', json={'url': YOUTUBE_URL, 'format': 'mp3', 'quality': '192 kbps'})
+    assert mp3.status_code == 200
+    assert any(
+        instance.options.get('postprocessors') for instance in FakeYoutubeDL.instances
+    )
+
+    assert client.get('/api/videos/info', params={'url': YOUTUBE_URL}).json()['type'] == 'YouTube Video'
 
 
 # 6. Invalid URLs
@@ -264,7 +268,7 @@ def test_youtube_download_is_disabled(client, monkeypatch):
 def test_invalid_urls_return_400_without_extraction(client, monkeypatch, url):
     called = []
     monkeypatch.setattr(instagram_service, '_post', lambda _url: called.append('ig'))
-    monkeypatch.setattr(youtube_service, '_fetch_json', lambda *_args, **_kwargs: called.append('yt') or {})
+    monkeypatch.setattr(youtube_service, '_extract', lambda _url: called.append('yt'))
 
     response = client.get('/api/videos/info', params={'url': url})
     assert response.status_code == 400
@@ -287,30 +291,26 @@ def test_unsupported_media_and_format_errors(client, monkeypatch):
     assert 'no downloadable media' in empty.json()['detail'].lower()
 
 
-# 8. YouTube upstream failures return 503 with clear message (metadata-only mode)
-@pytest.mark.parametrize(('status', 'expected'), [
-    (403, '403'),
-    (429, '429'),
+# 8. Extraction failures (403, 429, sign-in, bot, timeout, private)
+@pytest.mark.parametrize(('detail', 'expected'), [
+    ('ERROR: HTTP Error 403: Forbidden', 'temporarily restricted'),
+    ('ERROR: HTTP Error 429: Too Many Requests', 'rate-limiting'),
+    ('ERROR: Sign in to confirm you\'re not a bot', 'temporarily restricted'),
+    ('ERROR: Sign in to verify your age', 'authentication'),
+    ('ERROR: connection timed out', 'Network connection failed.'),
+    ('ERROR: Video unavailable', 'This video is unavailable.'),
+    ('ERROR: requested format is not available', 'format'),
 ])
-def test_youtube_upstream_failures_return_503(client, monkeypatch, status, expected):
-    monkeypatch.setenv('YOUTUBE_API_KEY', 'test-key')
-
-    class FakeErr:
-        def __init__(self, code):
-            self.code = code
-        def read(self):
-            return b'{}'
-
-    def fake_urlopen(request, timeout=10):
-        from urllib.error import HTTPError
-        raise HTTPError(request.full_url, status, 'err', hdrs=None, fp=None)
-
-    monkeypatch.setattr(youtube_service, 'urlopen', fake_urlopen)
-    monkeypatch.setattr(youtube_service.time, 'sleep', lambda *_: None)
+def test_youtube_extraction_failures_are_classified(client, monkeypatch, detail, expected):
+    monkeypatch.setattr(
+        youtube_service,
+        '_extract',
+        lambda _url: (_ for _ in ()).throw(youtube_service._classify_error(detail)),
+    )
 
     response = client.get('/api/videos/info', params={'url': YOUTUBE_URL})
-    assert response.status_code == 503
-    assert expected in response.json()['detail']
+    assert response.status_code == 502
+    assert expected.lower() in response.json()['detail'].lower()
 
 
 @pytest.mark.parametrize(('exc', 'expected'), [
@@ -340,16 +340,9 @@ def test_image_only_post_never_offers_video_or_audio(client, monkeypatch):
     assert all(item['formats'] == ['jpg'] for item in body['mediaItems'])
 
 
-# 10. Concurrent metadata requests
-def test_concurrent_metadata_requests_are_isolated(client, monkeypatch):
-    monkeypatch.setenv('YOUTUBE_API_KEY', 'test-key')
-    payload = {'items':[{'id':'dQw4w9WgXcQ','snippet':{'title':'T','channelTitle':'C','publishedAt':'2024-01-01T00:00:00Z','thumbnails':{}},'contentDetails':{'duration':'PT1M'},'statistics':{'viewCount':'1'}}]}
-    class R:
-        status=200
-        def read(self): return __import__('json').dumps(payload).encode('utf-8')
-        def __enter__(self): return self
-        def __exit__(self,*a): return False
-    monkeypatch.setattr(youtube_service, 'urlopen', lambda request, timeout=10: R())
+# 10. Concurrent extraction requests
+def test_concurrent_extraction_requests_are_isolated(client, monkeypatch):
+    _install_youtube(monkeypatch, _youtube_info())
 
     def lookup(index):
         return client.get('/api/videos/info', params={'url': YOUTUBE_URL, 'n': index}).status_code
@@ -362,25 +355,17 @@ def test_concurrent_metadata_requests_are_isolated(client, monkeypatch):
 
 # 11. Stale preview prevention (backend returns sourceUrl for the exact request)
 def test_info_response_includes_requested_source_url(client, monkeypatch):
-    monkeypatch.setenv('YOUTUBE_API_KEY', 'test-key')
-    def fake_urlopen(request, timeout=10):
-        url = request.full_url
-        vid = 'secondvid' if 'id=secondvid' in url else 'dQw4w9WgXcQ'
-        payload = {'items':[{'id':vid,'snippet':{'title':f'Title {vid}','channelTitle':'C','publishedAt':'2024-01-01T00:00:00Z','thumbnails':{}},'contentDetails':{'duration':'PT1M'},'statistics':{'viewCount':'1'}}]}
-        class R:
-            status=200
-            def read(self): return __import__('json').dumps(payload).encode('utf-8')
-            def __enter__(self): return self
-            def __exit__(self,*a): return False
-        return R()
-    monkeypatch.setattr(youtube_service, 'urlopen', fake_urlopen)
+    _install_youtube(monkeypatch, _youtube_info(id='secondvideo', title='Second'))
 
     first = client.get('/api/videos/info', params={'url': YOUTUBE_URL}).json()
-    second = client.get('/api/videos/info', params={'url': 'https://www.youtube.com/watch?v=secondvid'}).json()
+    second = client.get(
+        '/api/videos/info',
+        params={'url': 'https://www.youtube.com/watch?v=secondvideo'},
+    ).json()
 
     assert first['sourceUrl'] == YOUTUBE_URL
-    assert second['sourceUrl'] == 'https://www.youtube.com/watch?v=secondvid'
-    assert second['title'] == 'Title secondvid'
+    assert second['sourceUrl'] == 'https://www.youtube.com/watch?v=secondvideo'
+    assert second['title'] == 'Second'
 
 
 # 12. Temporary file cleanup on failure and token errors
@@ -402,11 +387,17 @@ def test_failed_download_removes_temporary_job_folder(client, monkeypatch):
     assert after == before
 
 
-def test_youtube_download_is_rejected_server_side(client, monkeypatch):
-    monkeypatch.setenv('YOUTUBE_API_KEY', 'test-key')
+def test_youtube_download_failure_removes_temporary_job_folder(client, monkeypatch):
+    _install_youtube(monkeypatch, download_error=RuntimeError('requested format is not available'))
+    monkeypatch.setattr(youtube_service, 'ffmpeg_binary', lambda: None)
+
+    before = set(os.listdir(common.DOWNLOAD_DIR))
     response = client.post('/api/downloads', json={'url': YOUTUBE_URL, 'format': 'mp4'})
-    assert response.status_code == 503
-    assert 'does not download youtube media' in response.json()['detail'].lower()
+    after = set(os.listdir(common.DOWNLOAD_DIR))
+
+    assert response.status_code == 502
+    assert 'format' in response.json()['detail'].lower()
+    assert after == before
 
 
 def test_token_failure_removes_temporary_download(client, monkeypatch):

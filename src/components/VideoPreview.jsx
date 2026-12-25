@@ -115,32 +115,10 @@ export default function VideoPreview({
         <div className="preview-card__divider" />
 
         {!hasDownloadableVideo ? (
-          video.embedUrl ? (
-            <div className="preview-card__notice" role="status">
-              <strong>Watch on YouTube</strong>
-              <p>This server provides YouTube metadata and an official embed only (no server-side YouTube media download).</p>
-              <div style={{ marginTop: 12, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <a className="button button--primary" href={video.watchUrl || video.embedUrl} target="_blank" rel="noreferrer">
-                  Open on YouTube
-                </a>
-              </div>
-              <div style={{ marginTop: 12, aspectRatio: '16 / 9', width: '100%' }}>
-                <iframe
-                  src={video.embedUrl}
-                  title={video.title || 'YouTube video'}
-                  loading="lazy"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  allowFullScreen
-                  style={{ width: '100%', height: '100%', border: 0, borderRadius: 12 }}
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="preview-card__notice" role="status">
-              <strong>This post does not contain downloadable video.</strong>
-              <p>Image-only Instagram posts cannot be downloaded as MP4 or MP3. Try a Reel, video, or a post that includes video.</p>
-            </div>
-          )
+          <div className="preview-card__notice" role="status">
+            <strong>This post does not contain downloadable video.</strong>
+            <p>Image-only Instagram posts cannot be downloaded as MP4 or MP3. Try a Reel, video, or a post that includes video.</p>
+          </div>
         ) : isCarousel ? (
           <>
             <div className="option-group__head">
