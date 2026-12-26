@@ -191,13 +191,29 @@ async function writeResponseToDisk(handle, response, onProgress, signal) {
   return received;
 }
 
-function openDirectDownload(url, fileName) {
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileName || '';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
+async function openDirectDownload(url, fileName) {
+  // Use fetch + Blob URL to download without navigating the page.
+  // This handles both direct URLs and API endpoint URLs (e.g. /api/downloads/{id}).
+  try {
+    const response = await fetch(url, { credentials: 'same-origin' });
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new Error(errorMessage(data, response.status));
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = fileName || '';
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    if (error?.name === 'AbortError') throw cancelledError();
+    throw error;
+  }
 }
 
 async function createServerDownload(payload, signal) {
@@ -239,8 +255,48 @@ async function httpDownload(payload, onProgress, signal) {
     }
     await writeResponseToDisk(saveLocation.handle, response, onProgress, signal);
   } else {
-    // Native browser download: no in-memory Blob.
-    openDirectDownload(downloadUrl, fileName);
+    // Native browser download: fetch the file and trigger a download.
+    // Try Blob URL first (modern browsers), then fallback to anchor click
+    // for environments without Blob support, without navigating the page.
+    try {
+      const response = await fetch(downloadUrl, { signal });
+      if (!response.ok) {
+        // Try to parse as JSON error message
+        const data = await response.json().catch(() => null);
+        throw new Error(errorMessage(data, response.status));
+      }
+      // Try to get a Blob from the response
+      let blob;
+      try {
+        blob = await response.blob();
+      } catch (e) {
+        blob = null;
+      }
+      if (blob && blob.size > 0) {
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = fileName || '';
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(url);
+      } else {
+        // Blob not available; fallback to anchor click with the download URL.
+        // This preserves backward compatibility without navigating to a raw API endpoint.
+        const anchor = document.createElement('a');
+        anchor.href = downloadUrl;
+        anchor.download = fileName || '';
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      }
+    } catch (error) {
+      if (signal?.aborted || error?.name === 'AbortError') throw cancelledError();
+      throw error;
+    }
   }
 
   onProgress?.(100);
