@@ -58,6 +58,7 @@ export default function VideoPreview({
   const mediaItems = Array.isArray(video.mediaItems) ? video.mediaItems : [];
   const isCarousel = mediaItems.length > 1;
   const hasDownloadableVideo = Array.isArray(video.formats) && video.formats.length > 0;
+  const videoHasEmbed = video.embedUrl && video.embedUrl.startswith('https://www.youtube.com/embed/');
   const isImageOnly = video.formats.length === 1 && video.formats[0] === 'jpg';
   const isVideoPreview = video.formats.includes('mp4') || video.formats.includes('mp3');
   const options = format === 'mp3' ? video.audioBitrates || [] : video.qualities || [];
@@ -114,7 +115,27 @@ export default function VideoPreview({
 
         <div className="preview-card__divider" />
 
-        {!hasDownloadableVideo ? (
+        {videoHasEmbed ? (
+          <div className="preview-card__notice" role="status">
+            <strong>Watch on YouTube</strong>
+            <p>This server provides YouTube metadata and an official embed only (no server-side YouTube media download).</p>
+            <div style={{ marginTop: 12, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <a className="button button--primary" href={video.watchUrl || video.embedUrl} target="_blank" rel="noreferrer">
+                Open on YouTube
+              </a>
+            </div>
+            <div style={{ marginTop: 12, aspectRatio: '16 / 9', width: '100%' }}>
+              <iframe
+                src={video.embedUrl}
+                title={video.title || 'YouTube video'}
+                loading="lazy"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                style={{ width: '100%', height: '100%', border: 0, borderRadius: 12 }}
+              />
+            </div>
+          </div>
+        ) : !hasDownloadableVideo ? (
           <div className="preview-card__notice" role="status">
             <strong>This post does not contain downloadable video.</strong>
             <p>Image-only Instagram posts cannot be downloaded as MP4 or MP3. Try a Reel, video, or a post that includes video.</p>

@@ -290,6 +290,31 @@ def _is_playlist_url(url):
     return urlparse(normalize_url(url)).path.rstrip('/') == '/playlist'
 
 
+def _api_key():
+    return (os.getenv('YOUTUBE_API_KEY') or '').strip()
+
+
+def _extract_video_id(url):
+    url = normalize_url(url)
+    parsed = urlparse(url)
+    host = (parsed.hostname or '').lower()
+    path = parsed.path or ''
+    if host == 'youtu.be':
+        candidate = path.lstrip('/').split('/')[0]
+    elif path.startswith('/shorts/'):
+        candidate = path.split('/')[2] if len(path.split('/')) > 2 else ''
+    elif path.startswith('/embed/'):
+        candidate = path.split('/')[2] if len(path.split('/')) > 2 else ''
+    elif path == '/watch':
+        candidate = (parse_qs(parsed.query).get('v') or [''])[0]
+    else:
+        candidate = ''
+    candidate = (candidate or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{6,20}', candidate):
+        raise ServiceError('Could not determine the YouTube video ID from this URL.')
+    return candidate
+
+
 def _height_from(quality):
     match = re.search(r'(\d{3,4})p', quality or '')
     return int(match.group(1)) if match else None
@@ -297,6 +322,50 @@ def _height_from(quality):
 
 def _bitrate_from(quality):
     return str(normalize_audio_bitrate(quality))
+
+
+def _iso8601_duration_to_seconds(value):
+    match = re.fullmatch(r'PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?', value or '')
+    if not match:
+        return 0
+    hours = int(match.group(1) or 0)
+    minutes = int(match.group(2) or 0)
+    seconds = int(match.group(3) or 0)
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def _parse_upload_date(value):
+    match = re.match(r'^(\d{4})-(\d{2})-(\d{2})', value or '')
+    if not match:
+        return 'Recently'
+    year, month, _day = match.groups()
+    try:
+        from datetime import datetime
+        return datetime(int(year), int(month), 1).strftime('%b %Y')
+    except ValueError:
+        return 'Recently'
+
+
+def _thumbnail(item):
+    thumbs = ((item.get('snippet') or {}).get('thumbnails') or {})
+    for key in ('maxres', 'standard', 'high', 'medium', 'default'):
+        url = (thumbs.get(key) or {}).get('url')
+        if url:
+            return url
+    video_id = item.get('id')
+    if video_id:
+        return f'https://i.ytimg.com/vi/{video_id}/hqdefault.jpg'
+    return None
+
+
+def _user_message_for_status(status):
+    if status == 403:
+        return 'YouTube access was restricted for this server request (403). Please try again later.'
+    if status == 429:
+        return 'YouTube is rate-limiting requests right now (429). Please try again later.'
+    if isinstance(status, int) and status >= 500:
+        return 'YouTube is temporarily unavailable. Please try again later.'
+    return 'YouTube metadata could not be loaded right now. Please try again later.'
 
 
 def _classify_error(detail, js_runtime_available=True):
@@ -673,6 +742,74 @@ def _make_progress_hook(progress_hook, cancel_event):
     return hook
 
 
+def get_info(url, cancel_event=None):
+    """Fetch YouTube metadata via YouTube Data API v3 (no server-side media download).
+
+    Returns title, channel, thumbnail, duration, and official embed URL.
+    Server-side YouTube media downloading is disabled; use the embedUrl to watch on YouTube.
+    """
+    url = normalize_url(url)
+    if _is_playlist_url(url):
+        raise ServiceError(
+            'Playlist downloads are not supported. Please paste a single YouTube video URL.',
+        )
+
+    video_id = _extract_video_id(url)
+    key = _api_key()
+    if not key:
+        raise ServiceError(
+            'YouTube metadata is not configured on this server. Please try again later.',
+            'YOUTUBE_API_KEY is missing',
+        )
+
+    from urllib.request import Request, urlopen
+    endpoint = (
+        f'https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics'
+        f'&id={video_id}&key={key}'
+    )
+    headers = {'Accept': 'application/json', 'User-Agent': 'Downly/1.3 (+https://downly.local)'}
+    request = Request(endpoint, headers=headers)
+    with urlopen(request, timeout=10) as response:
+        status = getattr(response, 'status', 200)
+        body = response.read().decode('utf-8', errors='replace')
+    if status >= 400:
+        logger.warning('youtube_api_http_error status=%s', status)
+        if status in (403, 429) or status >= 500:
+            raise ServiceError(_user_message_for_status(status), f'YouTube API HTTP {status}: {body[:200]}')
+        raise ServiceError('YouTube metadata could not be loaded right now. Please try again later.', f'YouTube API HTTP {status}')
+
+    import json
+    payload = json.loads(body)
+    items = payload.get('items') or []
+    if not items:
+        raise ServiceError('This video is unavailable.')
+
+    item = items[0]
+    snippet = item.get('snippet') or {}
+    details = item.get('contentDetails') or {}
+    duration_seconds = _iso8601_duration_to_seconds(details.get('duration'))
+
+    return {
+        'id': item.get('id') or video_id,
+        'platform': 'youtube',
+        'platformLabel': 'YouTube',
+        'type': detect_content_type(url, 'youtube'),
+        'title': snippet.get('title') or 'Untitled YouTube video',
+        'author': snippet.get('channelTitle') or 'Unknown channel',
+        'duration': format_duration(duration_seconds),
+        'durationSeconds': int(duration_seconds),
+        'views': None,
+        'published': _parse_upload_date(snippet.get('publishedAt')),
+        'thumbnail': _thumbnail(item),
+        'embedUrl': f'https://www.youtube.com/embed/{video_id}',
+        'watchUrl': f'https://www.youtube.com/watch?v={video_id}',
+        # No server-side YouTube file downloads.
+        'formats': [],
+        'qualities': [],
+        'audioBitrates': [],
+    }
+
+
 def download(
     url,
     file_format='mp4',
@@ -681,95 +818,13 @@ def download(
     progress_hook=None,
     cancel_event=None,
 ):
-    context_progress, context_cancel = _request_hooks()
-    if progress_hook is None:
-        progress_hook = context_progress
-    if cancel_event is None:
-        cancel_event = context_cancel
-    _check_cancelled(cancel_event)
-    url = normalize_url(url)
-    file_format = (file_format or 'mp4').lower()
-    if file_format not in ('mp4', 'mp3'):
-        raise ServiceError('Supported formats are mp4 and mp3.')
+    """YouTube media is not downloaded server-side (policy/compliance-safe mode).
 
-    with request_context(progress_hook=progress_hook, cancel_event=cancel_event):
-        _info, working_options = _extract(url)
-    _check_cancelled(cancel_event)
-    options = dict(working_options)
-
-    folder = os.path.join(ensure_download_dir(), uuid.uuid4().hex)
-    try:
-        os.makedirs(folder, exist_ok=True)
-        with _download_slot():
-            _check_cancelled(cancel_event)
-            _throttle(cancel_event)
-            ffmpeg = ffmpeg_binary()
-            options.update({
-                'outtmpl': os.path.join(folder, '%(id)s.%(ext)s'),
-                'ffmpeg_location': ffmpeg,
-            })
-            hook = _make_progress_hook(progress_hook, cancel_event)
-            if hook is not None:
-                options['progress_hooks'] = [hook]
-
-            if file_format == 'mp3':
-                ffmpeg = require_ffmpeg()
-                options['ffmpeg_location'] = ffmpeg
-                options.update({
-                    'format': 'bestaudio/best',
-                    'postprocessors': [{
-                        'key': 'FFmpegExtractAudio',
-                        'preferredcodec': 'mp3',
-                        'preferredquality': _bitrate_from(quality),
-                    }],
-                })
-                extension = 'mp3'
-            else:
-                height = _height_from(quality)
-                if ffmpeg:
-                    selector = (
-                        f'bestvideo[height<={height}]+bestaudio/best[height<={height}]/best[ext=mp4]/best'
-                        if height else 'bestvideo+bestaudio/best[ext=mp4]/best'
-                    )
-                    options.update({'format': selector, 'merge_output_format': 'mp4'})
-                else:
-                    selector = (
-                        f'best[height<={height}][ext=mp4]/best[height<={height}]/best'
-                        if height else 'best[ext=mp4]/best'
-                    )
-                    options['format'] = selector
-                extension = 'mp4'
-
-            with yt_dlp.YoutubeDL(options) as ydl:
-                ydl.download([url])
-            _check_cancelled(cancel_event)
-            source = find_downloaded_file(folder, extension)
-            destination = os.path.join(folder, safe_filename(title or 'youtube-video', extension))
-            if os.path.abspath(source) != os.path.abspath(destination):
-                os.replace(source, destination)
-            return destination
-    except ServiceError:
-        _remove_job(folder)
-        raise
-    except Exception as error:
-        capture = options.get('logger') if isinstance(options.get('logger'), _CapturingLogger) else None
-        safe_detail = _loggable_error_line(error)
-        captured = '\n'.join(message for _level, message in capture.lines) if capture else ''
-        status = _http_status_from(safe_detail, captured)
-        extractor = _extractor_from(safe_detail, captured)
-        reason = _failure_reason(safe_detail, status, 2, _js_runtime_available())
-        logger.error(
-            'youtube_download_failed http_status=%s extractor=%s reason=%s '
-            'server_ip_blocked=%s js_runtime_available=%s cookies_configured=%s '
-            'proxy_configured=%s detail=%s',
-            status,
-            extractor,
-            reason,
-            reason == 'server_ip_blocked',
-            _js_runtime_available(),
-            bool(_cookie_options()),
-            bool(os.getenv('YOUTUBE_PROXY')),
-            safe_detail,
-        )
-        _remove_job(folder)
-        raise _classify_error(safe_detail, js_runtime_available=_js_runtime_available()) from error
+    Returns HTTP 503 with a clear user-facing message. The video should be watched
+    on YouTube via the official embed or 'Open on YouTube' link.
+    """
+    raise ServiceError(
+        'This server does not download YouTube media. Open the video on YouTube to watch it.',
+        'YouTube server-side download disabled by configuration',
+        status_code=503,
+    )

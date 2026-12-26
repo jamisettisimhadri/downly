@@ -64,7 +64,13 @@ def test_youtube_get_info_maps_formats(monkeypatch):
             {'abr': 128, 'vcodec': 'none'},
         ],
     }
-    monkeypatch.setattr(youtube_service, '_extract', lambda _url: (info, {}))
+    monkeypatch.setenv('YOUTUBE_API_KEY', 'test-key')
+    class R:
+        status=200
+        def read(self): return '{}'
+        def __enter__(self): return self
+        def __exit__(self,*a): return False
+    monkeypatch.setattr(youtube_service, 'urlopen', lambda request, timeout=10: R())
 
     result = youtube_service.get_info('https://www.youtube.com/shorts/abc123')
 
