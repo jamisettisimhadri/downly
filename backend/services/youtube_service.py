@@ -334,11 +334,11 @@ def availability():
             'ytDlpVersion': _ytdlp_version(),
             'status': 'metadata_only' if has_api_key else 'unavailable',
             'message': (
-                'YouTube Data API v3 metadata and official embedded playback are active. '
-                'Metadata API access does not enable video file downloads. Video owners can '
+                'YouTube videos and Shorts open as official previews with video details. '
+                'Direct downloads aren\'t available from this server. Video owners can '
                 'download their own uploads via YouTube Studio or Google Takeout.'
                 if has_api_key
-                else 'YouTube metadata API key (YOUTUBE_API_KEY) is not configured on this server.'
+                else 'YouTube previews are temporarily unavailable right now. Please try again later.'
             ),
         }
     return {
@@ -368,6 +368,8 @@ def _extract_video_id(url):
     elif path.startswith('/shorts/'):
         candidate = path.split('/')[2] if len(path.split('/')) > 2 else ''
     elif path.startswith('/embed/'):
+        candidate = path.split('/')[2] if len(path.split('/')) > 2 else ''
+    elif path.startswith('/live/'):
         candidate = path.split('/')[2] if len(path.split('/')) > 2 else ''
     elif path == '/watch':
         candidate = (parse_qs(parsed.query).get('v') or [''])[0]
@@ -732,7 +734,7 @@ def get_info_via_api(url, fallback_reason=None):
     key = _api_key()
     if not key:
         raise ServiceError(
-            'YouTube metadata is not configured on this server. Set YOUTUBE_API_KEY to enable official metadata and embeds.',
+            'YouTube previews are temporarily unavailable right now. Please try again later.',
             'YOUTUBE_API_KEY is missing',
             status_code=503,
         )
@@ -802,9 +804,8 @@ def get_info_via_api(url, fallback_reason=None):
     views = format_views(int(raw_views)) if raw_views and str(raw_views).isdigit() else '—'
 
     notice = fallback_reason or (
-        'YouTube metadata and playback are provided through YouTube Data API v3 and the '
-        'official YouTube embedded player. Metadata API access does not enable video downloading. '
-        'If you own this video, download it from YouTube Studio or Google Takeout.'
+        'YouTube previews show video details and the official player, not downloadable files. '
+        'If you own this video, you can download your copy from YouTube Studio or Google Takeout.'
     )
 
     return {
@@ -953,9 +954,9 @@ def download(
 ):
     if _youtube_mode() == 'embed':
         raise ServiceError(
-            'YouTube server-side downloads are unavailable on this server. '
-            'YouTube Data API v3 provides metadata and official embedded playback only, '
-            'not video downloads. If you own this video, use YouTube Studio or Google Takeout.',
+            'Direct YouTube downloads aren\'t available on this server. '
+            'You can watch this video using the official preview or open it on YouTube. '
+            'If you own this video, you can download your copy from YouTube Studio or Google Takeout.',
             'YouTube server-side download disabled (YOUTUBE_MODE=embed)',
             status_code=503,
         )

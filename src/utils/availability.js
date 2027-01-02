@@ -5,15 +5,15 @@ export function platformStatusBadge(platformStatus) {
   switch (platformStatus.status) {
     case 'available':
       return {
-        label: 'Downloads available',
+        label: 'Download available',
         tone: 'success',
         title: platformStatus.message || 'Metadata and downloads are available.',
       };
     case 'metadata_only':
       return {
-        label: 'Metadata + embed only',
+        label: 'Preview only',
         tone: 'warning',
-        title: platformStatus.message || 'Metadata and official embed are available; downloads are disabled.',
+        title: platformStatus.message || 'Official preview and video details are available; direct downloads are unavailable.',
       };
     case 'degraded':
       return {

@@ -252,8 +252,11 @@ describe('VideoPreview', () => {
       />,
     );
 
-    expect(screen.getByText('Watch on YouTube')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /open on youtube/i })).toHaveAttribute(
+    expect(screen.getByText('YouTube video preview')).toBeInTheDocument();
+    expect(screen.getByText('Preview only')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /download now/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /download image/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^open youtube$/i })).toHaveAttribute(
       'href',
       'https://www.youtube.com/watch?v=_LmQuAEe4OQ',
     );
@@ -269,5 +272,56 @@ describe('VideoPreview', () => {
       'src',
       'https://www.youtube.com/embed/_LmQuAEe4OQ',
     );
+  });
+
+  it('renders a vertical YouTube Shorts preview and hides download buttons', () => {
+    const embedShort = {
+      ...baseVideo,
+      type: 'YouTube Shorts',
+      title: 'Quick short',
+      embedUrl: 'https://www.youtube.com/embed/J9OD_v3tduY',
+      watchUrl: 'https://www.youtube.com/watch?v=J9OD_v3tduY',
+      formats: [],
+      qualities: [],
+      audioBitrates: [],
+    };
+
+    const { container } = render(
+      <VideoPreview
+        video={embedShort}
+        format=""
+        selectedOption={null}
+        onFormatChange={vi.fn()}
+        onOptionChange={vi.fn()}
+        onDownload={vi.fn()}
+        onReset={vi.fn()}
+        isDownloading={false}
+        progress={0}
+      />,
+    );
+
+    expect(screen.getByText('YouTube Shorts preview')).toBeInTheDocument();
+    expect(screen.getByText('Preview only')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /download/i })).not.toBeInTheDocument();
+    expect(container.querySelector('.preview-card__embed--shorts')).toBeInTheDocument();
+  });
+
+  it('labels downloadable Instagram media clearly', () => {
+    render(
+      <VideoPreview
+        video={{ ...baseVideo, platform: 'instagram', platformLabel: 'Instagram', type: 'Instagram Reel' }}
+        format="mp4"
+        selectedOption={baseVideo.qualities[0]}
+        onFormatChange={vi.fn()}
+        onOptionChange={vi.fn()}
+        onDownload={vi.fn()}
+        onReset={vi.fn()}
+        isDownloading={false}
+        progress={0}
+      />,
+    );
+
+    expect(screen.getByText('Downloadable')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /download now/i })).toBeEnabled();
   });
 });

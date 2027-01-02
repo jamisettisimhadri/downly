@@ -67,7 +67,7 @@ export default function UrlInput({ value, onChange, onSubmit, error, loading, in
         </p>
       ) : (
         <p className="url-form__message" id="url-hint">
-          Works with public reels, posts, videos, shorts and YouTube links.
+          Paste a public Instagram link to download, or a YouTube video or Shorts link to preview.
         </p>
       )}
     </form>

@@ -335,7 +335,8 @@
 .preview-card__type { left: 16px; bottom: 16px; text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.64rem; }
 
 .preview-card__content { padding: 28px 30px; min-width: 0; }
-.preview-card__topline { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.preview-card__topline { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.preview-card__topline-left { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .preview-card__views { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 0.76rem; }
 .preview-card__title { margin-top: 16px; font-size: clamp(1.1rem, 2vw, 1.42rem); line-height: 1.28; }
 .preview-card__author {
@@ -687,6 +688,11 @@
   overflow: hidden;
   border-radius: 12px;
   background: #0a0d16;
+}
+.preview-card__embed--shorts {
+  max-width: 300px;
+  aspect-ratio: 9 / 16;
+  margin-inline: auto;
 }
 .preview-card__embed iframe {
   width: 100%;

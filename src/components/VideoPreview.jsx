@@ -62,6 +62,7 @@ export default function VideoPreview({
     && video.embedUrl.startsWith('https://www.youtube.com/embed/');
   const isImageOnly = hasDownloadableVideo && video.formats.length === 1 && video.formats[0] === 'jpg';
   const isVideoPreview = hasDownloadableVideo && (video.formats.includes('mp4') || video.formats.includes('mp3'));
+  const isShort = video.type === 'YouTube Shorts';
   const options = format === 'mp3' ? video.audioBitrates || [] : video.qualities || [];
   const activeOption = format === 'jpg'
     ? IMAGE_OPTION
@@ -105,7 +106,20 @@ export default function VideoPreview({
 
       <div className="preview-card__content">
         <div className="preview-card__topline">
-          <PlatformBadge platform={video.platform} label={video.platformLabel} />
+          <div className="preview-card__topline-left">
+            <PlatformBadge platform={video.platform} label={video.platformLabel} />
+            {videoHasEmbed ? (
+              <span className="availability-pill availability-pill--warning">
+                <i aria-hidden="true" />
+                Preview only
+              </span>
+            ) : hasDownloadableVideo ? (
+              <span className="availability-pill availability-pill--success">
+                <i aria-hidden="true" />
+                Downloadable
+              </span>
+            ) : null}
+          </div>
           <span className="preview-card__views"><Eye size={14} /> {video.views}</span>
         </div>
 
@@ -118,16 +132,16 @@ export default function VideoPreview({
 
         {videoHasEmbed ? (
           <div className="preview-card__notice" role="status">
-            <strong>Watch on YouTube</strong>
+            <strong>{isShort ? 'YouTube Shorts preview' : 'YouTube video preview'}</strong>
             <p>
               {video.availabilityNotice || (
-                'YouTube metadata and playback are provided via YouTube Data API v3 and the official embedded player. '
-                + 'Metadata API access does not enable video downloading.'
+                'YouTube previews show video details and the official player, not downloadable files. '
+                + 'If you own this video, you can download your copy from YouTube Studio or Google Takeout.'
               )}
             </p>
             <div className="preview-card__notice-actions">
               <a className="button button--primary button--sm" href={video.watchUrl || video.embedUrl} target="_blank" rel="noreferrer">
-                Open on YouTube
+                Open YouTube
               </a>
               <a className="button button--ghost button--sm" href="https://studio.youtube.com/" target="_blank" rel="noreferrer">
                 Owner download (YouTube Studio)
@@ -136,7 +150,7 @@ export default function VideoPreview({
                 Google Takeout
               </a>
             </div>
-            <div className="preview-card__embed">
+            <div className={`preview-card__embed ${isShort ? 'preview-card__embed--shorts' : ''}`}>
               <iframe
                 src={video.embedUrl}
                 title={video.title || 'YouTube video'}

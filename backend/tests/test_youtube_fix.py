@@ -419,12 +419,12 @@ def test_youtube_embed_mode_uses_data_api_and_returns_503_for_download(client, m
     assert body['watchUrl'] == 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
     assert body['formats'] == []
     assert body['availabilityMode'] == 'embed'
-    assert 'does not enable video downloading' in body['availabilityNotice']
+    assert 'not downloadable files' in body['availabilityNotice']
     assert 'super-secret-api-key' not in info.text
 
     dl = client.post('/api/downloads', json={'url': YOUTUBE_URL, 'format': 'mp4'})
     assert dl.status_code == 503
-    assert 'metadata and official embedded playback only' in dl.json()['detail']
+    assert "aren't available on this server" in dl.json()['detail']
     assert 'super-secret-api-key' not in dl.text
 
     # Upstream Data API 403 / timeout return 503 without leaking key
@@ -458,7 +458,14 @@ def test_youtube_embed_mode_without_api_key_returns_503(client, monkeypatch):
 
     info = client.get('/api/videos/info', params={'url': YOUTUBE_URL})
     assert info.status_code == 503
-    assert 'YOUTUBE_API_KEY' in info.json()['detail']
+    assert 'temporarily unavailable' in info.json()['detail'].lower()
+    assert 'YOUTUBE_API_KEY' not in info.json()['detail']
+
+
+def test_extract_video_id_supports_live_and_shorts_urls():
+    assert youtube_service._extract_video_id('https://www.youtube.com/live/jNQXAC9IVRw') == 'jNQXAC9IVRw'
+    assert youtube_service._extract_video_id('https://www.youtube.com/shorts/J9OD_v3tduY') == 'J9OD_v3tduY'
+    assert youtube_service._extract_video_id('https://youtu.be/_LmQuAEe4OQ') == '_LmQuAEe4OQ'
 
 
 def test_youtube_ytdlp_mode_falls_back_to_embed_on_bot_verification(client, monkeypatch):
