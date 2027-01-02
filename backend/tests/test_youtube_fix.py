@@ -356,7 +356,7 @@ def test_api_classifies_youtube_429_bot_and_invalid_url(client, monkeypatch):
         ),
     )
     rate = client.get('/api/videos/info', params={'url': YOUTUBE_URL})
-    assert rate.status_code == 502
+    assert rate.status_code == 503
     assert 'rate-limiting' in rate.json()['detail']
 
     monkeypatch.setattr(
@@ -367,13 +367,156 @@ def test_api_classifies_youtube_429_bot_and_invalid_url(client, monkeypatch):
         ),
     )
     bot = client.post('/api/downloads', json={'url': YOUTUBE_URL, 'format': 'mp4'})
-    assert bot.status_code == 502
+    assert bot.status_code == 503
     assert bot.json()['detail'] == (
         'YouTube temporarily restricted downloads from this server (bot verification). Please try again later.'
     )
 
     invalid = client.get('/api/videos/info', params={'url': 'https://youtube.com/'})
     assert invalid.status_code == 400
+
+
+def test_youtube_embed_mode_uses_data_api_and_returns_503_for_download(client, monkeypatch):
+    import json
+    from urllib.error import HTTPError
+
+    monkeypatch.setenv('YOUTUBE_MODE', 'embed')
+    monkeypatch.setenv('YOUTUBE_API_KEY', 'super-secret-api-key')
+
+    api_payload = {
+        'items': [{
+            'id': 'jNQXAC9IVRw',
+            'snippet': {
+                'title': 'Me at the zoo',
+                'channelTitle': 'jawed',
+                'publishedAt': '2005-04-23T00:00:00Z',
+                'thumbnails': {'high': {'url': 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg'}},
+            },
+            'contentDetails': {'duration': 'PT19S'},
+            'statistics': {'viewCount': '300000000'},
+        }],
+    }
+
+    class FakeResponse:
+        status = 200
+
+        def read(self):
+            return json.dumps(api_payload).encode('utf-8')
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(youtube_service, 'urlopen', lambda _req, timeout=12: FakeResponse())
+
+    info = client.get('/api/videos/info', params={'url': YOUTUBE_URL})
+    assert info.status_code == 200
+    body = info.json()
+    assert body['title'] == 'Me at the zoo'
+    assert body['embedUrl'] == 'https://www.youtube.com/embed/jNQXAC9IVRw'
+    assert body['watchUrl'] == 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
+    assert body['formats'] == []
+    assert body['availabilityMode'] == 'embed'
+    assert 'does not enable video downloading' in body['availabilityNotice']
+    assert 'super-secret-api-key' not in info.text
+
+    dl = client.post('/api/downloads', json={'url': YOUTUBE_URL, 'format': 'mp4'})
+    assert dl.status_code == 503
+    assert 'metadata and official embedded playback only' in dl.json()['detail']
+    assert 'super-secret-api-key' not in dl.text
+
+    # Upstream Data API 403 / timeout return 503 without leaking key
+    def raise_http_error(_req, timeout=12):
+        raise HTTPError(
+            'https://www.googleapis.com/youtube/v3/videos?key=super-secret-api-key',
+            403,
+            'Forbidden',
+            {},
+            None,
+        )
+
+    monkeypatch.setattr(youtube_service, 'urlopen', raise_http_error)
+    forbidden = client.get('/api/videos/info', params={'url': YOUTUBE_URL})
+    assert forbidden.status_code == 503
+    assert 'super-secret-api-key' not in forbidden.text
+
+    monkeypatch.setattr(
+        youtube_service,
+        'urlopen',
+        lambda _req, timeout=12: (_ for _ in ()).throw(TimeoutError('timed out')),
+    )
+    timed_out = client.get('/api/videos/info', params={'url': YOUTUBE_URL})
+    assert timed_out.status_code == 503
+    assert 'timed out' in timed_out.json()['detail'].lower()
+
+
+def test_youtube_embed_mode_without_api_key_returns_503(client, monkeypatch):
+    monkeypatch.setenv('YOUTUBE_MODE', 'embed')
+    monkeypatch.delenv('YOUTUBE_API_KEY', raising=False)
+
+    info = client.get('/api/videos/info', params={'url': YOUTUBE_URL})
+    assert info.status_code == 503
+    assert 'YOUTUBE_API_KEY' in info.json()['detail']
+
+
+def test_youtube_ytdlp_mode_falls_back_to_embed_on_bot_verification(client, monkeypatch):
+    monkeypatch.setenv('YOUTUBE_MODE', 'ytdlp')
+    monkeypatch.setenv('YOUTUBE_API_KEY', 'test-api-key')
+    monkeypatch.setattr(
+        youtube_service,
+        '_extract',
+        lambda _url, **_kwargs: (_ for _ in ()).throw(
+            youtube_service._classify_error("ERROR: Sign in to confirm you're not a bot")
+        ),
+    )
+    monkeypatch.setattr(
+        youtube_service,
+        'get_info_via_api',
+        lambda url, fallback_reason=None: {
+            'id': 'jNQXAC9IVRw',
+            'platform': 'youtube',
+            'title': 'Fallback title',
+            'embedUrl': 'https://www.youtube.com/embed/jNQXAC9IVRw',
+            'watchUrl': 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+            'formats': [],
+            'availabilityMode': 'embed',
+            'availabilityNotice': fallback_reason,
+        },
+    )
+
+    response = client.get('/api/videos/info', params={'url': YOUTUBE_URL})
+    assert response.status_code == 200
+    body = response.json()
+    assert body['embedUrl'] == 'https://www.youtube.com/embed/jNQXAC9IVRw'
+    assert 'bot verification' in body['availabilityNotice'].lower()
+
+
+def test_platforms_status_and_health_include_availability(client, monkeypatch):
+    monkeypatch.setenv('YOUTUBE_MODE', 'embed')
+    monkeypatch.setenv('YOUTUBE_API_KEY', 'secret-key-not-exposed')
+
+    status = client.get('/api/platforms/status')
+    assert status.status_code == 200
+    platforms = status.json()['platforms']
+    assert platforms['youtube']['mode'] == 'embed'
+    assert platforms['youtube']['status'] == 'metadata_only'
+    assert platforms['youtube']['downloadAvailable'] is False
+    assert platforms['instagram']['status'] == 'available'
+    assert 'secret-key-not-exposed' not in status.text
+
+    health = client.get('/api/health')
+    assert health.status_code == 200
+    assert 'platforms' in health.json()
+    assert health.json()['platforms']['youtube']['downloadAvailable'] is False
+
+
+def test_safe_log_text_redacts_google_api_key_query_param():
+    raw = 'GET https://www.googleapis.com/youtube/v3/videos?id=abc&key=AIzaSySECRETKEY123'
+    safe = youtube_service._safe_log_text(raw)
+    assert 'AIzaSySECRETKEY123' not in safe
+    assert 'key=***' in safe
 
 
 def test_safe_log_text_redacts_credentials_cookies_tokens_and_paths():

@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import HomePage from '../pages/HomePage';
-import { downloadVideo, getVideoInfo } from '../services/api';
+import { downloadVideo, getPlatformStatus, getVideoInfo } from '../services/api';
 import { ThemeProvider } from '../context/ThemeContext';
 import { HistoryProvider } from '../context/HistoryContext';
 import { ToastProvider } from '../context/ToastContext';
@@ -11,6 +11,10 @@ import { ToastProvider } from '../context/ToastContext';
 vi.mock('../services/api', () => ({
   getVideoInfo: vi.fn(),
   downloadVideo: vi.fn(),
+  getPlatformStatus: vi.fn().mockResolvedValue({
+    youtube: { status: 'metadata_only', mode: 'embed', downloadAvailable: false, metadataAvailable: true },
+    instagram: { status: 'available', mode: 'instaloader', downloadAvailable: true, metadataAvailable: true },
+  }),
 }));
 
 const URL_ONE = 'https://www.youtube.com/watch?v=firstvideo';
@@ -51,6 +55,10 @@ describe('HomePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useRealTimers();
+    getPlatformStatus.mockResolvedValue({
+      youtube: { status: 'metadata_only', mode: 'embed', downloadAvailable: false, metadataAvailable: true },
+      instagram: { status: 'available', mode: 'instaloader', downloadAvailable: true, metadataAvailable: true },
+    });
   });
 
   it('immediately clears the preview and selected format when the URL changes', async () => {

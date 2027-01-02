@@ -238,6 +238,20 @@ def _file_response_for_path(path: str, file_name: str, media_type: str):
     )
 
 
+def _platforms_status():
+    return {
+        'youtube': youtube_service.availability(),
+        'instagram': {
+            'mode': 'instaloader',
+            'metadataAvailable': True,
+            'downloadAvailable': True,
+            'embedSupported': False,
+            'status': 'available',
+            'message': 'Instagram metadata and downloads operate independently via Instaloader.',
+        },
+    }
+
+
 @app.get('/api/health')
 def health():
     return {
@@ -248,6 +262,16 @@ def health():
         'ffmpegAvailable': bool(ffmpeg_binary()),
         'storage': cleanup.snapshot(),
         'downloads': download_tokens.snapshot(),
+        'platforms': _platforms_status(),
+    }
+
+
+@app.get('/api/platforms/status')
+def platforms_status():
+    return {
+        'service': 'Downly API',
+        'timestamp': datetime.now(timezone.utc).isoformat(),
+        'platforms': _platforms_status(),
     }
 
 

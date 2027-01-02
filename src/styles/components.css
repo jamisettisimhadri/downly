@@ -674,6 +674,79 @@
 }
 .preview-card__notice strong { display: block; margin-bottom: 6px; }
 .preview-card__notice p { margin: 0; color: var(--muted); line-height: 1.6; }
+.preview-card__notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.preview-card__embed {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-top: 14px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #0a0d16;
+}
+.preview-card__embed iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* Error boundary */
+.error-boundary {
+  padding-top: 110px;
+  padding-bottom: 90px;
+}
+
+/* Platform availability indicators */
+.platform-card__title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.availability-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.availability-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.availability-pill--success {
+  color: var(--green);
+  background: var(--green-soft);
+  border-color: color-mix(in srgb, var(--green) 35%, transparent);
+}
+.availability-pill--warning {
+  color: var(--amber);
+  background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 35%, transparent);
+}
+.availability-pill--danger {
+  color: var(--red);
+  background: var(--red-soft);
+  border-color: color-mix(in srgb, var(--red) 35%, transparent);
+}
+.availability-pill--neutral {
+  color: var(--muted);
+  background: var(--surface-2);
+}
+.supported-card__status {
+  margin-top: 12px;
+}
 
 /* Carousel / multi-item media */
 .carousel-grid {

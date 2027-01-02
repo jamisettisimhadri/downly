@@ -106,6 +106,8 @@ function normalizeVideoInfo(data, url) {
     isCarousel: Boolean(data?.isCarousel) || mediaItems.length > 1,
     embedUrl: typeof data?.embedUrl === 'string' ? data.embedUrl : '',
     watchUrl: typeof data?.watchUrl === 'string' ? data.watchUrl : '',
+    availabilityMode: typeof data?.availabilityMode === 'string' ? data.availabilityMode : '',
+    availabilityNotice: typeof data?.availabilityNotice === 'string' ? data.availabilityNotice : '',
     sourceUrl: url,
   };
 }
@@ -310,6 +312,33 @@ async function httpDownload(payload, onProgress, signal) {
     fallbackUrl: downloadUrl,
     savedToDisk: Boolean(saveLocation),
   };
+}
+
+export async function getPlatformStatus({ signal } = {}) {
+  if (USE_MOCK) {
+    return {
+      youtube: {
+        mode: 'mock',
+        metadataAvailable: true,
+        downloadAvailable: true,
+        embedSupported: false,
+        status: 'available',
+        message: 'Running in mock demo mode.',
+      },
+      instagram: {
+        mode: 'mock',
+        metadataAvailable: true,
+        downloadAvailable: true,
+        embedSupported: false,
+        status: 'available',
+        message: 'Running in mock demo mode.',
+      },
+    };
+  }
+
+  const response = await fetch(`${BASE_URL}/platforms/status`, { signal });
+  const data = await parseResponse(response);
+  return data?.platforms || {};
 }
 
 export async function getVideoInfo(url, { signal } = {}) {

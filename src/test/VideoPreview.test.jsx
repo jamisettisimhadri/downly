@@ -257,6 +257,14 @@ describe('VideoPreview', () => {
       'href',
       'https://www.youtube.com/watch?v=_LmQuAEe4OQ',
     );
+    expect(screen.getByRole('link', { name: /youtube studio/i })).toHaveAttribute(
+      'href',
+      'https://studio.youtube.com/',
+    );
+    expect(screen.getByRole('link', { name: /google takeout/i })).toHaveAttribute(
+      'href',
+      'https://takeout.google.com/',
+    );
     expect(screen.getByTitle('Sample video')).toHaveAttribute(
       'src',
       'https://www.youtube.com/embed/_LmQuAEe4OQ',

@@ -22,6 +22,7 @@ import { useVideoLookup } from '../hooks/useVideoLookup';
 import { useDownload } from '../hooks/useDownload';
 import { useHistoryContext } from '../context/HistoryContext';
 import { detectPlatform } from '../utils/url';
+import { getPlatformStatus } from '../services/api';
 import { SUPPORTED_PLATFORMS } from '../data/mockData';
 
 const SAMPLE_LINKS = [
@@ -33,12 +34,32 @@ export default function HomePage() {
   const location = useLocation();
   const inputRef = useRef(null);
   const [selectedPlatform, setSelectedPlatform] = useState(null);
+  const [availability, setAvailability] = useState(null);
   const {
     urlInput, setUrlInput, video, status, error, format, selectedOption,
     setSelectedOption, lookup, reset, clearPreview, changeFormat,
   } = useVideoLookup();
   const { addEntry, updateEntry } = useHistoryContext();
   const { isDownloading, progress, startDownload, cancelDownload } = useDownload({ addEntry, updateEntry });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getPlatformStatus({ signal: controller.signal })
+      .then((platforms) => {
+        if (!controller.signal.aborted && platforms) {
+          setAvailability(platforms);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setAvailability({
+            youtube: { status: 'offline' },
+            instagram: { status: 'offline' },
+          });
+        }
+      });
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (location.state?.url) {
@@ -156,7 +177,7 @@ export default function HomePage() {
             </div>
 
             <div className="hero__platform-label">Choose a platform to try a sample</div>
-            <PlatformCards selected={selectedPlatform} onSelect={handlePlatformSelect} />
+            <PlatformCards selected={selectedPlatform} onSelect={handlePlatformSelect} availability={availability} />
           </div>
         </div>
       </section>
@@ -213,7 +234,7 @@ export default function HomePage() {
         )}
       </section>
 
-      <SupportedPlatforms platforms={SUPPORTED_PLATFORMS} />
+      <SupportedPlatforms platforms={SUPPORTED_PLATFORMS} availability={availability} />
       <Features />
       <HowItWorks />
       <FAQ />

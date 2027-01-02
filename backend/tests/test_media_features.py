@@ -292,16 +292,16 @@ def test_unsupported_media_and_format_errors(client, monkeypatch):
 
 
 # 8. Extraction failures (403, 429, sign-in, bot, timeout, private)
-@pytest.mark.parametrize(('detail', 'expected'), [
-    ('ERROR: HTTP Error 403: Forbidden', 'temporarily restricted'),
-    ('ERROR: HTTP Error 429: Too Many Requests', 'rate-limiting'),
-    ('ERROR: Sign in to confirm you\'re not a bot', 'temporarily restricted'),
-    ('ERROR: Sign in to verify your age', 'authentication'),
-    ('ERROR: connection timed out', 'Network connection failed.'),
-    ('ERROR: Video unavailable', 'This video is unavailable.'),
-    ('ERROR: requested format is not available', 'format'),
+@pytest.mark.parametrize(('detail', 'expected', 'status_code'), [
+    ('ERROR: HTTP Error 403: Forbidden', 'temporarily restricted', 503),
+    ('ERROR: HTTP Error 429: Too Many Requests', 'rate-limiting', 503),
+    ('ERROR: Sign in to confirm you\'re not a bot', 'temporarily restricted', 503),
+    ('ERROR: Sign in to verify your age', 'authentication', 502),
+    ('ERROR: connection timed out', 'Network connection failed.', 503),
+    ('ERROR: Video unavailable', 'This video is unavailable.', 502),
+    ('ERROR: requested format is not available', 'format', 502),
 ])
-def test_youtube_extraction_failures_are_classified(client, monkeypatch, detail, expected):
+def test_youtube_extraction_failures_are_classified(client, monkeypatch, detail, expected, status_code):
     monkeypatch.setattr(
         youtube_service,
         '_extract',
@@ -309,7 +309,7 @@ def test_youtube_extraction_failures_are_classified(client, monkeypatch, detail,
     )
 
     response = client.get('/api/videos/info', params={'url': YOUTUBE_URL})
-    assert response.status_code == 502
+    assert response.status_code == status_code
     assert expected.lower() in response.json()['detail'].lower()
 
 

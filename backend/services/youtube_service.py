@@ -1,4 +1,5 @@
 import config  # noqa: F401  Loads backend/.env for local development.
+import json
 import logging
 import os
 import re
@@ -9,7 +10,9 @@ import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
+from urllib.request import Request, urlopen
 
 import yt_dlp
 
@@ -125,7 +128,7 @@ _SECRET_HEADER_RE = re.compile(
     r'(?i)\b(cookie|set-cookie|authorization|proxy-authorization)\s*[:=]\s*[^\r\n]+'
 )
 _SECRET_QUERY_RE = re.compile(
-    r'(?i)\b(access_token|api_key|visitor_data|po_token|sig|token)=[A-Za-z0-9._~%+-]+'
+    r'(?i)\b(access_token|api_key|key|visitor_data|po_token|sig|token)=[A-Za-z0-9._~%+-]+'
 )
 _LOCAL_PATH_RE = re.compile(
     r'(?:\b[A-Za-z]:\\|(?<!\w)/(?:app|home|Users|srv|var|tmp)/)[^\s"\']+'
@@ -294,6 +297,67 @@ def _api_key():
     return (os.getenv('YOUTUBE_API_KEY') or '').strip()
 
 
+def _youtube_mode():
+    """Return the active YouTube integration mode.
+
+    - ``embed``: YouTube Data API v3 metadata + official embedded player only.
+      Server-side YouTube downloads return HTTP 503.
+    - ``ytdlp``: Attempt yt-dlp extraction/download (with safe fallback to
+      Data API v3 metadata + embed on HTTP 503 restrictions when an API key
+      is configured).
+    - ``auto`` (default): Use ``embed`` when ``YOUTUBE_API_KEY`` is configured,
+      otherwise ``ytdlp``.
+    """
+    configured = (os.getenv('YOUTUBE_MODE') or 'auto').strip().lower()
+    if configured in ('embed', 'ytdlp'):
+        return configured
+    return 'embed' if _api_key() else 'ytdlp'
+
+
+def _ytdlp_version():
+    version_module = getattr(yt_dlp, 'version', None)
+    return getattr(version_module, '__version__', 'unknown')
+
+
+def availability():
+    """Return non-sensitive platform availability status for YouTube."""
+    mode = _youtube_mode()
+    has_api_key = bool(_api_key())
+    js_available = _js_runtime_available()
+    if mode == 'embed':
+        return {
+            'mode': 'embed',
+            'metadataAvailable': has_api_key,
+            'downloadAvailable': False,
+            'embedSupported': True,
+            'jsRuntimeAvailable': js_available,
+            'ytDlpVersion': _ytdlp_version(),
+            'status': 'metadata_only' if has_api_key else 'unavailable',
+            'message': (
+                'YouTube Data API v3 metadata and official embedded playback are active. '
+                'Metadata API access does not enable video file downloads. Video owners can '
+                'download their own uploads via YouTube Studio or Google Takeout.'
+                if has_api_key
+                else 'YouTube metadata API key (YOUTUBE_API_KEY) is not configured on this server.'
+            ),
+        }
+    return {
+        'mode': 'ytdlp',
+        'metadataAvailable': True,
+        'downloadAvailable': js_available,
+        'embedSupported': has_api_key,
+        'jsRuntimeAvailable': js_available,
+        'ytDlpVersion': _ytdlp_version(),
+        'status': 'available' if js_available else 'degraded',
+        'message': (
+            'YouTube extraction via yt-dlp is enabled. Cloud/server IPs may still encounter '
+            'YouTube bot verification.'
+            if js_available
+            else 'No supported JavaScript runtime (Deno >=2.3 or Node.js >=22) was detected for yt-dlp.'
+        ),
+    }
+
+
 def _extract_video_id(url):
     url = normalize_url(url)
     parsed = urlparse(url)
@@ -385,11 +449,13 @@ def _classify_error(detail, js_runtime_available=True):
         return ServiceError(
             'YouTube is rate-limiting this server right now. Wait a few minutes and try again.',
             f'YouTube HTTP 429: {safe}',
+            status_code=503,
         )
     if any(marker in text for marker in _TIMEOUT_MARKERS + _NETWORK_MARKERS):
         return ServiceError(
             'Network connection failed.',
             f'YouTube network failure: {safe}',
+            status_code=503,
         )
     if any(marker in text for marker in _AUTH_MARKERS):
         return ServiceError(
@@ -410,6 +476,7 @@ def _classify_error(detail, js_runtime_available=True):
         return ServiceError(
             'YouTube temporarily restricted downloads from this server. Please try again later.',
             f'YouTube missing JavaScript runtime: {safe}',
+            status_code=503,
         )
     if any(marker in text for marker in _UNSUPPORTED_FORMAT_MARKERS):
         return ServiceError(
@@ -420,11 +487,13 @@ def _classify_error(detail, js_runtime_available=True):
         return ServiceError(
             'YouTube temporarily restricted downloads from this server (bot verification). Please try again later.',
             f'YouTube bot check / server IP blocked / HTTP 403: {safe}',
+            status_code=503,
         )
     # Generic fallback: include original type and sanitized detail for debugging.
     return ServiceError(
         'YouTube temporarily restricted downloads. Please try again later.',
         f'YouTube metadata lookup failed [{orig_type}]: {safe}',
+        status_code=503,
     )
 
 
@@ -533,9 +602,11 @@ def _log_extract_failure(attempts, http_status, extractor, reason, server_ip_blo
     """Log a structured, credential-free diagnostic summary for operators."""
     configured_runtimes = os.getenv('YOUTUBE_JS_RUNTIMES', 'deno,node')
     logger.error(
-        'youtube_extract_failed attempts=%d http_status=%s extractor=%s reason=%s '
-        'server_ip_blocked=%s js_runtime_available=%s js_runtimes=%s '
-        'cookies_configured=%s proxy_configured=%s',
+        'youtube_extract_failed mode=%s yt_dlp_version=%s attempts=%d http_status=%s '
+        'extractor=%s reason=%s server_ip_blocked=%s js_runtime_available=%s '
+        'js_runtimes=%s api_key_configured=%s cookies_configured=%s proxy_configured=%s',
+        _youtube_mode(),
+        _ytdlp_version(),
         attempts,
         http_status,
         extractor,
@@ -543,6 +614,7 @@ def _log_extract_failure(attempts, http_status, extractor, reason, server_ip_blo
         server_ip_blocked,
         _js_runtime_available(),
         configured_runtimes,
+        bool(_api_key()),
         bool(_cookie_options()),
         bool(os.getenv('YOUTUBE_PROXY')),
     )
@@ -642,13 +714,142 @@ def _detect_content_type(url, info, formats):
     return detect_content_type(url, 'youtube')
 
 
+def get_info_via_api(url, fallback_reason=None):
+    """Fetch authorized YouTube metadata via YouTube Data API v3.
+
+    Metadata API access does NOT provide video file downloads. Playback uses
+    the official YouTube embedded player.
+    """
+    url = normalize_url(url)
+    if _is_playlist_url(url):
+        raise ServiceError(
+            'Playlist metadata lookup is not supported in embed mode. Paste a single YouTube video URL.',
+            'Playlist URL requested in YouTube Data API embed mode',
+            status_code=400,
+        )
+
+    video_id = _extract_video_id(url)
+    key = _api_key()
+    if not key:
+        raise ServiceError(
+            'YouTube metadata is not configured on this server. Set YOUTUBE_API_KEY to enable official metadata and embeds.',
+            'YOUTUBE_API_KEY is missing',
+            status_code=503,
+        )
+
+    endpoint = (
+        'https://www.googleapis.com/youtube/v3/videos'
+        f'?part=snippet,contentDetails,statistics&id={video_id}&key={key}'
+    )
+    headers = {'Accept': 'application/json', 'User-Agent': 'Downly/1.3 (+https://downly.local)'}
+    request = Request(endpoint, headers=headers)
+    try:
+        with urlopen(request, timeout=_int_env('YOUTUBE_SOCKET_TIMEOUT', 12)) as response:
+            status = getattr(response, 'status', 200)
+            body = response.read().decode('utf-8', errors='replace')
+    except HTTPError as error:
+        raw_body = error.read().decode('utf-8', errors='replace') if hasattr(error, 'read') else ''
+        safe_body = _safe_log_text(raw_body[:240])
+        logger.error(
+            'youtube_data_api_failed http_status=%s reason=http_error api_key_configured=True detail=%s',
+            error.code,
+            safe_body,
+        )
+        raise ServiceError(
+            _user_message_for_status(error.code),
+            f'YouTube Data API HTTP {error.code}: {safe_body}',
+            status_code=503 if error.code in (403, 429) or error.code >= 500 else 502,
+        ) from error
+    except (URLError, TimeoutError, OSError) as error:
+        logger.error(
+            'youtube_data_api_failed http_status=none reason=network_or_timeout error_type=%s api_key_configured=True',
+            type(error).__name__,
+        )
+        raise ServiceError(
+            'YouTube metadata service timed out or could not be reached. Please try again later.',
+            f'YouTube Data API request failed: {type(error).__name__}',
+            status_code=503,
+        ) from error
+
+    if status >= 400:
+        logger.warning('youtube_data_api_http_error status=%s', status)
+        raise ServiceError(
+            _user_message_for_status(status),
+            f'YouTube Data API HTTP {status}',
+            status_code=503 if status in (403, 429) or status >= 500 else 502,
+        )
+
+    try:
+        payload = json.loads(body)
+    except ValueError as error:
+        logger.error('youtube_data_api_failed reason=invalid_json')
+        raise ServiceError(
+            'YouTube returned an unexpected metadata response. Please try again later.',
+            'YouTube Data API returned invalid JSON',
+            status_code=502,
+        ) from error
+
+    items = payload.get('items') or []
+    if not items:
+        raise ServiceError('This video is unavailable.', 'YouTube Data API returned no items')
+
+    item = items[0]
+    snippet = item.get('snippet') or {}
+    details = item.get('contentDetails') or {}
+    statistics = item.get('statistics') or {}
+    duration_seconds = _iso8601_duration_to_seconds(details.get('duration'))
+    raw_views = statistics.get('viewCount')
+    views = format_views(int(raw_views)) if raw_views and str(raw_views).isdigit() else '—'
+
+    notice = fallback_reason or (
+        'YouTube metadata and playback are provided through YouTube Data API v3 and the '
+        'official YouTube embedded player. Metadata API access does not enable video downloading. '
+        'If you own this video, download it from YouTube Studio or Google Takeout.'
+    )
+
+    return {
+        'id': item.get('id') or video_id,
+        'platform': 'youtube',
+        'platformLabel': 'YouTube',
+        'type': detect_content_type(url, 'youtube'),
+        'title': snippet.get('title') or 'Untitled YouTube video',
+        'author': snippet.get('channelTitle') or 'Unknown channel',
+        'duration': format_duration(duration_seconds),
+        'durationSeconds': int(duration_seconds),
+        'views': views,
+        'published': _parse_upload_date(snippet.get('publishedAt')),
+        'thumbnail': _thumbnail(item),
+        'embedUrl': f'https://www.youtube.com/embed/{video_id}',
+        'watchUrl': f'https://www.youtube.com/watch?v={video_id}',
+        'availabilityMode': 'embed',
+        'availabilityNotice': notice,
+        # Metadata API access does NOT provide downloadable media streams.
+        'formats': [],
+        'qualities': [],
+        'audioBitrates': [],
+    }
+
+
 def get_info(url, cancel_event=None):
     url = normalize_url(url)
-    if cancel_event is not None:
-        with request_context(cancel_event=cancel_event):
+    if _youtube_mode() == 'embed':
+        return get_info_via_api(url)
+
+    try:
+        if cancel_event is not None:
+            with request_context(cancel_event=cancel_event):
+                info, _options = _extract(url)
+        else:
             info, _options = _extract(url)
-    else:
-        info, _options = _extract(url)
+    except ServiceError as error:
+        if error.status_code == 503 and _api_key() and not _is_playlist_url(url):
+            logger.warning(
+                'youtube_info_fallback_to_embed mode=%s reason=%s',
+                _youtube_mode(),
+                _safe_log_text(error.public_message),
+            )
+            return get_info_via_api(url, fallback_reason=error.public_message)
+        raise
 
     formats = info.get('formats') or []
     heights = sorted(
@@ -750,6 +951,15 @@ def download(
     progress_hook=None,
     cancel_event=None,
 ):
+    if _youtube_mode() == 'embed':
+        raise ServiceError(
+            'YouTube server-side downloads are unavailable on this server. '
+            'YouTube Data API v3 provides metadata and official embedded playback only, '
+            'not video downloads. If you own this video, use YouTube Studio or Google Takeout.',
+            'YouTube server-side download disabled (YOUTUBE_MODE=embed)',
+            status_code=503,
+        )
+
     context_progress, context_cancel = _request_hooks()
     if progress_hook is None:
         progress_hook = context_progress

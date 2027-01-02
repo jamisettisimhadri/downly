@@ -119,20 +119,30 @@ export default function VideoPreview({
         {videoHasEmbed ? (
           <div className="preview-card__notice" role="status">
             <strong>Watch on YouTube</strong>
-            <p>This server provides YouTube metadata and an official embed only (no server-side YouTube media download).</p>
-            <div style={{ marginTop: 12, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <a className="button button--primary" href={video.watchUrl || video.embedUrl} target="_blank" rel="noreferrer">
+            <p>
+              {video.availabilityNotice || (
+                'YouTube metadata and playback are provided via YouTube Data API v3 and the official embedded player. '
+                + 'Metadata API access does not enable video downloading.'
+              )}
+            </p>
+            <div className="preview-card__notice-actions">
+              <a className="button button--primary button--sm" href={video.watchUrl || video.embedUrl} target="_blank" rel="noreferrer">
                 Open on YouTube
               </a>
+              <a className="button button--ghost button--sm" href="https://studio.youtube.com/" target="_blank" rel="noreferrer">
+                Owner download (YouTube Studio)
+              </a>
+              <a className="button button--ghost button--sm" href="https://takeout.google.com/" target="_blank" rel="noreferrer">
+                Google Takeout
+              </a>
             </div>
-            <div style={{ marginTop: 12, aspectRatio: '16 / 9', width: '100%' }}>
+            <div className="preview-card__embed">
               <iframe
                 src={video.embedUrl}
                 title={video.title || 'YouTube video'}
                 loading="lazy"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
-                style={{ width: '100%', height: '100%', border: 0, borderRadius: 12 }}
               />
             </div>
           </div>

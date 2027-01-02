@@ -27,8 +27,10 @@ from services import common  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def reset_app_state():
+def reset_app_state(monkeypatch):
     original_limits = (limiter.info_limit, limiter.download_limit)
+    monkeypatch.setenv('YOUTUBE_MODE', 'ytdlp')
+    monkeypatch.delenv('YOUTUBE_API_KEY', raising=False)
     limiter.reset()
     metrics.reset()
     yield
