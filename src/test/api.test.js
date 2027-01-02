@@ -71,9 +71,15 @@ describe('api service contract', () => {
       vi.fn(),
     );
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toMatch(/\/downloads$/);
-    expect(result.fallbackUrl).toContain('/api/downloads/tok-123');
+    // 2 fetches: POST /api/downloads (creates token) + GET /api/downloads/{id} (fetches file)
+// 1st fetch: create download token
+expect(fetchMock).toHaveBeenCalledTimes(2);
+    // 1st call: POST to create token
+expect(fetchMock.mock.calls[0][0]).toMatch(/\/downloads$/);
+    // 2nd call: GET the file for download (replaces openDirectDownload anchor navigation)
+expect(fetchMock.mock.calls[1][0]).toMatch(/\/downloads\//);
+    // fallbackUrl contains the token URL from the server response
+expect(result.fallbackUrl).toContain('/api/downloads/tok-123');
     expect(result.size).toBe('1 KB');
     expect(blobSpy).not.toHaveBeenCalled();
     expect(clickSpy).toHaveBeenCalled();

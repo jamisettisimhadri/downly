@@ -147,7 +147,7 @@ def _public_error(error: Exception, action: str) -> HTTPException:
         return HTTPException(status_code=400, detail=str(error))
     if isinstance(error, ServiceError):
         error.log(action)
-        return HTTPException(status_code=502, detail=error.public_message)
+        return HTTPException(status_code=getattr(error, 'status_code', 502), detail=error.public_message)
 
     logger.exception('Unexpected error during %s: %s', action, type(error).__name__)
     return HTTPException(
@@ -308,6 +308,8 @@ async def create_download(request: DownloadRequest, http_request: Request):
                 request.title,
                 media_index=request.mediaIndex,
             )
+    except ServiceError as error:
+        raise _public_error(error, 'download') from error
     finally:
         cancel_event.set()
         await watcher

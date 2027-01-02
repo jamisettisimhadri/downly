@@ -58,9 +58,10 @@ export default function VideoPreview({
   const mediaItems = Array.isArray(video.mediaItems) ? video.mediaItems : [];
   const isCarousel = mediaItems.length > 1;
   const hasDownloadableVideo = Array.isArray(video.formats) && video.formats.length > 0;
-  const videoHasEmbed = video.embedUrl && video.embedUrl.startswith('https://www.youtube.com/embed/');
-  const isImageOnly = video.formats.length === 1 && video.formats[0] === 'jpg';
-  const isVideoPreview = video.formats.includes('mp4') || video.formats.includes('mp3');
+  const videoHasEmbed = typeof video.embedUrl === 'string'
+    && video.embedUrl.startsWith('https://www.youtube.com/embed/');
+  const isImageOnly = hasDownloadableVideo && video.formats.length === 1 && video.formats[0] === 'jpg';
+  const isVideoPreview = hasDownloadableVideo && (video.formats.includes('mp4') || video.formats.includes('mp3'));
   const options = format === 'mp3' ? video.audioBitrates || [] : video.qualities || [];
   const activeOption = format === 'jpg'
     ? IMAGE_OPTION

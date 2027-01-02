@@ -227,4 +227,39 @@ describe('VideoPreview', () => {
     expect(screen.getByRole('button', { name: /1080p/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /720p/i })).toBeInTheDocument();
   });
+
+  it('renders an embedded YouTube preview without crashing when embedUrl is provided', () => {
+    const embedVideo = {
+      ...baseVideo,
+      embedUrl: 'https://www.youtube.com/embed/_LmQuAEe4OQ',
+      watchUrl: 'https://www.youtube.com/watch?v=_LmQuAEe4OQ',
+      formats: [],
+      qualities: [],
+      audioBitrates: [],
+    };
+
+    render(
+      <VideoPreview
+        video={embedVideo}
+        format=""
+        selectedOption={null}
+        onFormatChange={vi.fn()}
+        onOptionChange={vi.fn()}
+        onDownload={vi.fn()}
+        onReset={vi.fn()}
+        isDownloading={false}
+        progress={0}
+      />,
+    );
+
+    expect(screen.getByText('Watch on YouTube')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /open on youtube/i })).toHaveAttribute(
+      'href',
+      'https://www.youtube.com/watch?v=_LmQuAEe4OQ',
+    );
+    expect(screen.getByTitle('Sample video')).toHaveAttribute(
+      'src',
+      'https://www.youtube.com/embed/_LmQuAEe4OQ',
+    );
+  });
 });
